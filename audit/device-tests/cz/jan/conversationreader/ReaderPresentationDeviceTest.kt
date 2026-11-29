@@ -31,7 +31,10 @@ class ReaderPresentationDeviceTest {
             messages.put(JSONObject().put("versions", JSONArray().put(JSONObject().put("role", role).put("content", text))))
         }
         add("user", "Describe the seasons")
-        (1..24).forEach { section -> add("assistant", "# Section $section\n\n" + "A neutral paragraph for this section. ".repeat(25)) }
+        (1..24).forEach { section ->
+            val thinking = if (section == 1) "<think>Plan the presentation.</think>\n\n" else ""
+            add("assistant", thinking + "# Section $section\n\n" + "A neutral paragraph for this section. ".repeat(25))
+        }
         directory.resolve("reader-presentation.json").writeText(JSONObject()
             .put("name", "Reader presentation fixture").put("messages", messages).toString())
         check(store.load().first.any { it.id == "reader-presentation" })
@@ -41,6 +44,9 @@ class ReaderPresentationDeviceTest {
             compose.onAllNodesWithText("Reader presentation fixture").onLast().performClick()
             compose.waitUntil(15_000) { compose.onAllNodesWithText("Describe the seasons").fetchSemanticsNodes().isNotEmpty() }
             compose.onNodeWithText("1 prompt ·", substring = true).assertIsDisplayed()
+            compose.onNodeWithContentDescription("Thinking available").assertIsDisplayed()
+            val replyWords = java.text.NumberFormat.getIntegerInstance().format(24 * (2 + 6 * 25))
+            compose.onNodeWithText("$replyWords words").assertIsDisplayed()
             compose.onNodeWithText("Reader presentation fixture").performClick()
             compose.onNodeWithText("Prompts").assertIsDisplayed()
             compose.onNodeWithText("Replies").assertIsDisplayed()
@@ -55,7 +61,7 @@ class ReaderPresentationDeviceTest {
                 compose.onNodeWithText("Reading preferences").assertIsDisplayed()
                 compose.onNodeWithContentDescription("Text size").performSemanticsAction(SemanticsActions.SetProgress) { it(size) }
                 compose.onNodeWithText("${size.toInt()} sp").assertIsDisplayed()
-                compose.onNodeWithContentDescription("Close reading preferences").performClick()
+                InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
             }
             changeSize(24f)
             assertTrue(preview.fetchSemanticsNode().boundsInRoot.height > before)
@@ -68,7 +74,7 @@ class ReaderPresentationDeviceTest {
             compose.onNode(hasScrollToIndexAction()).performScrollToKey("text:12:0:0:0")
             compose.waitUntil(15_000) { store.reading.resumeAnchor("reader-presentation")?.message == 12 }
             compose.onNodeWithContentDescription("Contents").performClick()
-            compose.onNodeWithText("Current section").assertIsDisplayed()
+            compose.onNode(hasText("Section 12") and isSelected()).assertIsDisplayed()
             compose.onNodeWithText("Section 12").performScrollTo().assertIsDisplayed()
             compose.onNodeWithText("Section 13").performScrollTo().performClick()
             compose.waitUntil(15_000) { store.reading.resumeAnchor("reader-presentation")?.message == 13 }

@@ -210,5 +210,9 @@ class LibraryStore(private val context: Context) {
         searchIndex.removeImport(id)
     }
     fun opened(id: String) { preferences.edit().putLong("recent_$id", System.currentTimeMillis()).apply() }
+    fun readingProgress(id: String): Int? =
+        if (preferences.contains("readingProgress_$id")) preferences.getInt("readingProgress_$id", 0).coerceIn(0, 100)
+        else null
+
     fun recent(id: String) = preferences.getLong("recent_$id", 0)
 }

@@ -1,7 +1,6 @@
 package cz.jan.conversationreader
 
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.selection.selectable
@@ -44,7 +43,7 @@ internal fun PinnedLibraryPane(modifier: Modifier, controls: @Composable ColumnS
 internal fun LibraryEmptyState(message: String, actionLabel: String? = null, action: () -> Unit = {}) {
     Column(Modifier.fillMaxWidth().padding(vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Text(message, style = MaterialTheme.typography.bodyMedium)
-        if (actionLabel != null) TextButton(onClick = action) { Text(actionLabel) }
+        if (actionLabel != null) TextButton(shape = androidx.compose.foundation.shape.RoundedCornerShape(8.dp), onClick = action) { Text(actionLabel) }
     }
 }
 
@@ -55,7 +54,7 @@ internal fun androidx.compose.foundation.lazy.LazyItemScope.LibrarySearchEmpty(c
         Text(if (complete) emptyMessage else "Searching…",
             Modifier.semantics { if (complete) liveRegion = LiveRegionMode.Polite }, style = MaterialTheme.typography.bodyMedium,
             textAlign = androidx.compose.ui.text.style.TextAlign.Center)
-        if (complete) TextButton(onClick = onClearSearch) { Text("Clear search") }
+        if (complete) TextButton(shape = androidx.compose.foundation.shape.RoundedCornerShape(8.dp), onClick = onClearSearch) { Text("Clear search") }
     }
 }
 
@@ -71,7 +70,7 @@ internal fun FolderBreadcrumb(path: String, onNavigate: (String) -> Unit) {
 internal fun SelectedGroupHeader(onBack: () -> Unit, content: @Composable RowScope.() -> Unit) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         content()
-        IconButton(onClick = onBack) { Icon(painterResource(R.drawable.ic_back), "Back to groups") }
+        IconButton(onClick = onBack) { Icon(painterResource(R.drawable.ic_up), "Back to groups") }
     }
 }
 
@@ -103,9 +102,34 @@ internal fun LibrarySourceTabs(source: String, onSelect: (String) -> Unit) {
 
 @Composable
 internal fun LibraryBottomNavigation(source: String, onSelect: (String) -> Unit) {
-    NavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainer, windowInsets = WindowInsets(0, 0, 0, 0)) {
-        listOf(Triple("Library", R.drawable.ic_library, source in BrowsingViews), Triple("Recent", R.drawable.ic_history, source == "Recent"), Triple("Bookmarked", R.drawable.ic_bookmark, source == "Bookmarked")).forEach { (name, icon, selected) ->
-            NavigationBarItem(selected = selected, onClick = { onSelect(name) }, icon = { Icon(painterResource(icon), null, Modifier.size(23.dp)) }, label = { Text(name, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelSmall) })
+    val options = listOf(
+        Triple("Library", R.drawable.ic_library, source in BrowsingViews),
+        Triple("Recent", R.drawable.ic_history, source == "Recent"),
+        Triple("Bookmarked", R.drawable.ic_bookmark, source == "Bookmarked")
+    )
+    Surface(color = MaterialTheme.colorScheme.surfaceContainer) {
+        Row(Modifier.fillMaxWidth().height(48.dp).selectableGroup()) {
+            options.forEach { (name, icon, selected) ->
+                Box(
+                    modifier = Modifier.weight(1f).fillMaxHeight().selectable(
+                        selected = selected, role = Role.Tab, onClick = { onSelect(name) }
+                    ),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Surface(
+                        modifier = Modifier.size(width = 56.dp, height = 32.dp),
+                        shape = RoundedCornerShape(16.dp),
+                        color = if (selected) MaterialTheme.colorScheme.secondaryContainer
+                            else MaterialTheme.colorScheme.surfaceContainer
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(painterResource(icon), name, Modifier.size(24.dp),
+                                tint = if (selected) MaterialTheme.colorScheme.onSecondaryContainer
+                                    else MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                }
+            }
         }
     }
 }
@@ -185,5 +209,41 @@ internal fun LibraryConversationCard(
             }
         }
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+    }
+}
+
+
+@Composable
+internal fun ResumeReadingCard(
+    reading: RecentReading,
+    progress: Int?,
+    modifier: Modifier = Modifier,
+    inRecent: Boolean = false,
+    onOpen: () -> Unit
+) {
+    Card(
+        onClick = onOpen,
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
+        shape = RoundedCornerShape(24.dp),
+        modifier = modifier.fillMaxWidth()
+    ) {
+        Column(Modifier.padding(horizontal = 14.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            val italic = androidx.compose.ui.text.font.FontStyle.Italic
+            if (!inRecent) {
+                Text("Continue reading", style = MaterialTheme.typography.labelSmall, fontStyle = italic)
+            }
+            Text(reading.title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall)
+            if (reading.excerpt.isNotBlank()) {
+                Text(reading.excerpt, maxLines = if (inRecent) 2 else 1, overflow = TextOverflow.Ellipsis,
+                    style = MaterialTheme.typography.bodySmall, fontStyle = italic)
+            }
+            if (progress != null) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    LinearProgressIndicator(progress = { progress / 100f }, modifier = Modifier.weight(1f).height(4.dp))
+                    Text("$progress%", style = MaterialTheme.typography.labelSmall)
+                }
+            }
+        }
     }
 }

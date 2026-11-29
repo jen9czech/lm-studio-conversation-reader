@@ -63,7 +63,7 @@ class AccessibilityLayoutAuditTest {
                 LibraryBottomNavigation("Folders") {}
             }
         }) {
-            listOf("Conversation Reader", "Folders", "All files", "Models", "Imported", "Bookmarked").forEach { label ->
+            listOf("Conversation Reader", "Folders", "All files", "Models", "Imported").forEach { label ->
                 val matches = mutableListOf<TextLayoutResult>()
                 compose.onNodeWithText(label, useUnmergedTree = true).assertIsDisplayed()
                     .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(matches) }

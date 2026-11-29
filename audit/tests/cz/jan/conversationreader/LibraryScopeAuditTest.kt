@@ -32,6 +32,7 @@ class LibraryScopeAuditTest {
         val tree = "content://audit.documents/tree/root"
         val topUri = "$tree/document/1"
         store.preferences.edit().clear().putString("linkedFolder", tree)
+            .putInt("lastSeenVersionCode", BuildConfig.VERSION_CODE)
             .putString("folderGroupSort:$tree:", "Conversation count").putString("modelGroupSort", "Conversation count").commit()
         val data = JSONArray()
             .put(JSONObject().put("path", "Archive").put("uri", "$tree/document/0").put("directory", true).put("modified", 0).put("title", "Archive"))

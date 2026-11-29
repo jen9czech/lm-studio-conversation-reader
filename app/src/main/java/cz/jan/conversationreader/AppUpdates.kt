@@ -1,7 +1,10 @@
 package cz.jan.conversationreader
 
+import androidx.compose.ui.unit.dp
 import android.content.Intent
 import android.net.Uri
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.ui.Modifier
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.platform.LocalContext
@@ -43,7 +46,7 @@ internal fun UpdateCheckButton() {
     var checking by remember { mutableStateOf(false) }
     var result by remember { mutableStateOf<String?>(null) }
     var updateTag by remember { mutableStateOf<String?>(null) }
-    FilledTonalButton(enabled = !checking, onClick = {
+    FilledTonalButton(shape = androidx.compose.foundation.shape.RoundedCornerShape(8.dp), modifier = Modifier.fillMaxWidth(), enabled = !checking, onClick = {
         checking = true
         scope.launch {
             val check = runCatching { withContext(Dispatchers.IO) { latestRelease() } }
@@ -58,11 +61,11 @@ internal fun UpdateCheckButton() {
     result?.let { message ->
         AlertDialog(onDismissRequest = { result = null }, title = { Text(if (updateTag != null) "Update available" else "App updates") },
             text = { Text(message) }, confirmButton = {
-                TextButton(onClick = {
+                TextButton(shape = androidx.compose.foundation.shape.RoundedCornerShape(8.dp), onClick = {
                     val tag = updateTag
                     result = null
                     if (tag != null) runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/jen9czech/lm-studio-conversation-reader/releases/tag/$tag"))) }
                 }) { Text(if (updateTag != null) "Open download" else "OK") }
-            }, dismissButton = if (updateTag != null) ({ TextButton(onClick = { result = null }) { Text("Later") } }) else null)
+            }, dismissButton = if (updateTag != null) ({ TextButton(shape = androidx.compose.foundation.shape.RoundedCornerShape(8.dp), onClick = { result = null }) { Text("Later") } }) else null)
     }
 }

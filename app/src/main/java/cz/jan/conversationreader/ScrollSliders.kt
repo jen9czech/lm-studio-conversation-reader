@@ -22,20 +22,6 @@ import kotlinx.coroutines.flow.receiveAsFlow
 
 data class ScrollTarget(val index: Int, val offset: Int)
 
-/** Map a fraction to estimated pixel extents, so a reply taller than the screen remains seekable. */
-fun scrollTarget(sizes: List<Int>, spacing: Int, viewport: Int, padding: Int, fraction: Float): ScrollTarget {
-    if (sizes.isEmpty() || fraction <= 0f) return ScrollTarget(0, 0)
-    if (fraction >= 1f) return ScrollTarget(sizes.lastIndex, Int.MAX_VALUE)
-    val extent = sizes.sumOf { it.toLong() } + spacing.toLong() * (sizes.size - 1).coerceAtLeast(0) + padding
-    var remaining = ((extent - viewport).coerceAtLeast(0) * fraction).toLong()
-    sizes.forEachIndexed { index, height ->
-        val length = (height + spacing).coerceAtLeast(0)
-        if (remaining < length || index == sizes.lastIndex) return ScrollTarget(index, remaining.coerceAtMost(Int.MAX_VALUE.toLong()).toInt())
-        remaining -= length
-    }
-    return ScrollTarget(0, 0)
-}
-
 private data class SliderGeometry(val fraction: Float, val visibleFraction: Float, val viewport: Int = 0, val count: Int = 0)
 
 @Composable

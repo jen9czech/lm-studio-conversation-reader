@@ -83,7 +83,8 @@ class NativeReaderAuditTest {
             compose.onNodeWithText("Reading preferences").assertIsDisplayed()
             compose.onNodeWithContentDescription("Text size").performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.SetProgress) { it(26f) }
             compose.onNodeWithText("26 sp").assertIsDisplayed()
-            compose.onNodeWithContentDescription("Close reading preferences").performClick()
+            compose.onNode(SemanticsMatcher.keyIsDefined(androidx.compose.ui.semantics.SemanticsActions.Dismiss))
+                .performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.Dismiss) { it() }
             assertTrue(preview.fetchSemanticsNode().boundsInRoot.height > before)
             compose.onNode(collapsedPrompt).assertIsDisplayed()
             compose.onAllNodesWithText("↑ Previous").assertCountEquals(0)
@@ -111,7 +112,7 @@ class NativeReaderAuditTest {
             list.performScrollToKey(key)
             compose.waitUntil(10_000) { store.reading.anchor("audit")?.message == 12 }
             compose.onNodeWithContentDescription("Contents").performClick()
-            compose.onNodeWithText("Current section").assertIsDisplayed()
+            compose.onNode(hasText("Section 12") and isSelected()).assertIsDisplayed()
             compose.onNodeWithText("Section 12").assertIsDisplayed()
             compose.onNodeWithText("Section 13").performClick()
             compose.waitUntil(10_000) { store.reading.anchor("audit")?.message == 13 }
@@ -128,7 +129,7 @@ class NativeReaderAuditTest {
             compose.onNodeWithContentDescription("Reading preferences").performClick()
             compose.onNodeWithText("Reading preferences").assertIsDisplayed()
             compose.onNodeWithText("Courier\nPrime").performScrollTo().assertIsDisplayed()
-            compose.onNodeWithContentDescription("Close reading preferences").assertIsDisplayed()
+            compose.onNodeWithText("Reading preferences").assertIsDisplayed()
             compose.onAllNodesWithText("Done").assertCountEquals(0)
         }
     }
@@ -179,7 +180,7 @@ class NativeReaderAuditTest {
                         }
                     }
                 }
-                listOf("Folders", "All files", "Models", "Imported", "Bookmarked").forEach { assertUnclipped(it) }
+                listOf("Folders", "All files", "Models", "Imported").forEach { assertUnclipped(it) }
                 compose.onNodeWithContentDescription("Settings").performClick()
                 compose.onNodeWithText("System").performScrollTo().assertIsDisplayed()
                 assertUnclipped("System")
@@ -197,7 +198,8 @@ class NativeReaderAuditTest {
                 assertTrue("Version belongs below Settings", version.top >= settings.bottom)
                 compose.onNode(hasText(view) and hasAnyAncestor(isPopup())).performClick()
                 compose.onAllNodes(isPopup()).assertCountEquals(0)
-                compose.onNode(hasText(view) and isSelected()).assertIsSelected().assertIsDisplayed()
+                val selection = if (view in BrowsingViews) hasText(view) else hasContentDescription(view)
+                compose.onNode(selection and isSelected()).assertIsDisplayed()
             }
             compose.onNodeWithContentDescription("Open navigation menu").performClick()
             compose.onNode(hasText("Settings") and hasAnyAncestor(isPopup())).performClick()
@@ -249,16 +251,9 @@ class NativeReaderAuditTest {
             compose.onAllNodesWithText("Thinking example").onLast().performClick()
             compose.waitUntil(10_000) { compose.onAllNodesWithContentDescription("Show thinking").fetchSemanticsNodes().isNotEmpty() }
             compose.onAllNodesWithContentDescription("Hide thinking").assertCountEquals(0)
-            // Reader restoration can scroll between frames. Measure both controls only after
-            // they share a stable layout; use unclipped bounds for partially visible rows.
-            compose.waitUntil(10_000) {
-                val copyBounds = compose.onNodeWithContentDescription("Copy prompt").getUnclippedBoundsInRoot()
-                val thinkingBounds = compose.onNodeWithContentDescription("Show thinking").getUnclippedBoundsInRoot()
-                kotlin.math.abs(((copyBounds.top.value + copyBounds.bottom.value) / 2f) - ((thinkingBounds.top.value + thinkingBounds.bottom.value) / 2f)) <= 1f
-            }
             val copy = compose.onNodeWithContentDescription("Copy prompt").getUnclippedBoundsInRoot()
             val thinking = compose.onNodeWithContentDescription("Show thinking").getUnclippedBoundsInRoot()
-            assertEquals(((copy.top.value + copy.bottom.value) / 2f), ((thinking.top.value + thinking.bottom.value) / 2f), 1f)
+            assertTrue(copy.bottom <= thinking.top)
             assertTrue(thinking.right <= copy.left)
             compose.onAllNodesWithText("Select text").assertCountEquals(0)
             compose.onNodeWithContentDescription("Show thinking").performClick()
@@ -420,7 +415,7 @@ class NativeReaderAuditTest {
             compose.onAllNodesWithText("↑ Previous").assertCountEquals(0)
             compose.onNode(collapsedPrompt).performClick()
             compose.onNodeWithText("↑ Previous").assertExists()
-            compose.onNodeWithText("1 prompt ·", substring = true).assertExists()
+            compose.onNodeWithText("Prompt 1 of 1").assertExists()
             compose.onNodeWithContentDescription("Back").performClick()
             compose.onAllNodesWithText("↑ Previous").assertCountEquals(0)
             compose.onNodeWithText("1 prompt ·", substring = true).assertExists()
@@ -473,7 +468,7 @@ class NativeReaderAuditTest {
             compose.waitUntil(10_000) { compose.onAllNodesWithText("Audit conversation").fetchSemanticsNodes().isNotEmpty() }
             compose.onNodeWithContentDescription("Add bookmark").performClick()
             compose.onNodeWithContentDescription("Remove bookmark").assertExists()
-            compose.onNodeWithText("Bookmarked").performClick()
+            compose.onNodeWithContentDescription("Bookmarked").performClick()
             openAuditConversation()
             compose.onNodeWithContentDescription("Remove bookmark").performClick()
             compose.onNodeWithContentDescription("Add bookmark").assertExists()
@@ -482,12 +477,12 @@ class NativeReaderAuditTest {
             compose.onAllNodesWithText("Audit conversation").assertCountEquals(0)
             compose.onNodeWithText("Tap a conversation’s star to add it to Bookmarked.").assertExists()
             compose.onAllNodesWithText("Favorites").assertCountEquals(0)
-            compose.onNodeWithText("Library").performClick()
+            compose.onNodeWithContentDescription("Library").performClick()
             compose.onNode(hasText("Imported") and isSelected()).assertIsDisplayed()
             openAuditConversation()
             compose.onNodeWithContentDescription("Add bookmark").performClick()
             compose.onNodeWithContentDescription("Back").performClick()
-            compose.onNodeWithText("Bookmarked").performClick()
+            compose.onNodeWithContentDescription("Bookmarked").performClick()
             compose.onNodeWithContentDescription("Remove bookmark").performClick()
             compose.onAllNodesWithText("Audit conversation").assertCountEquals(0)
         }
@@ -557,7 +552,7 @@ class NativeReaderAuditTest {
         }
     }
 
-    @Test fun longPromptHasThreeLinePreviewAndCountsHideAfterScrolling() {
+    @Test fun longPromptHasTwoLinePreviewAndKeepsPromptNumber() {
         val prompt = (1..12).joinToString("\n") { "Prompt line $it with several words." }
         val reply = (1..70).joinToString("\n\n") { "Reply paragraph $it for scrolling." }
         val raw = org.json.JSONObject().put("name", "Long prompt example").put("messages", org.json.JSONArray()
@@ -569,7 +564,7 @@ class NativeReaderAuditTest {
             compose.waitUntil(10_000) { compose.onAllNodesWithText("Long prompt example").fetchSemanticsNodes().isNotEmpty() }
             compose.onNodeWithText("Long prompt example").performClick()
             compose.waitUntil(10_000) { compose.onAllNodesWithContentDescription("Expand prompt").fetchSemanticsNodes().isNotEmpty() }
-            compose.onNodeWithText("1 prompt ·", substring = true).assertExists()
+            compose.onNodeWithText("Prompt 1 of 1").assertExists()
             val expandBounds = compose.onNodeWithContentDescription("Expand prompt").getUnclippedBoundsInRoot()
             val copyBounds = compose.onNodeWithContentDescription("Copy prompt").getUnclippedBoundsInRoot()
             assertEquals((expandBounds.top.value + expandBounds.bottom.value) / 2f, (copyBounds.top.value + copyBounds.bottom.value) / 2f, 1f)
@@ -581,9 +576,9 @@ class NativeReaderAuditTest {
             }
             scenario.onActivity { activity ->
                 val preview = blocks(activity.window.decorView).first { it.text.startsWith("Prompt line") }
-                assertEquals(3, preview.maxLines)
-                assertTrue(preview.layout.lineCount > 3 || preview.layout.getEllipsisCount(preview.layout.lineCount - 1) > 0)
-                assertTrue(preview.height <= preview.lineHeight * 3 + preview.compoundPaddingTop + preview.compoundPaddingBottom + 4)
+                assertEquals(2, preview.maxLines)
+                assertTrue(preview.layout.lineCount > 2 || preview.layout.getEllipsisCount(preview.layout.lineCount - 1) > 0)
+                assertTrue(preview.height <= preview.lineHeight * 2 + preview.compoundPaddingTop + preview.compoundPaddingBottom + 4)
             }
             compose.onNodeWithContentDescription("Expand prompt").performClick()
             compose.onNodeWithContentDescription("Collapse prompt").performScrollTo().assertExists()
@@ -592,11 +587,11 @@ class NativeReaderAuditTest {
             }
             compose.onNodeWithContentDescription("Collapse prompt").performClick()
             compose.onNodeWithContentDescription("Expand prompt").assertExists()
-            compose.onNodeWithText("1 prompt ·", substring = true).assertExists()
+            compose.onNodeWithText("Prompt 1 of 1").assertExists()
             compose.onNode(hasScrollToIndexAction()).performScrollToIndex(4)
-            compose.onAllNodesWithText("1 prompt ·", substring = true).assertCountEquals(0)
+            compose.onNodeWithText("Prompt 1 of 1").assertExists()
             compose.onNode(hasScrollToIndexAction()).performScrollToIndex(0)
-            compose.onNodeWithText("1 prompt ·", substring = true).assertExists()
+            compose.onNodeWithText("Prompt 1 of 1").assertExists()
         }
     }
 
@@ -660,7 +655,8 @@ class NativeReaderAuditTest {
                 compose.onNodeWithText("Aa").performClick()
                 val label = when (font) { "Sans-serif" -> "Sans-\nserif"; "Serif" -> "Liberation\nSerif"; else -> "Courier\nPrime" }
                 compose.onNodeWithText(label).performScrollTo().performClick()
-                compose.onNodeWithContentDescription("Close reading preferences").performClick()
+                compose.onNode(SemanticsMatcher.keyIsDefined(androidx.compose.ui.semantics.SemanticsActions.Dismiss))
+                .performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.Dismiss) { it() }
                 compose.waitForIdle()
                 scenario.onActivity { activity ->
                     val blocks = textViews(activity.window.decorView).filter { it.javaClass.simpleName == "BlockTextView" }

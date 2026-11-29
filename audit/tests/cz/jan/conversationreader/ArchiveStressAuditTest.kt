@@ -15,7 +15,9 @@ class ArchiveStressAuditTest {
         val started = System.nanoTime()
         val conversation = ConversationParser.parse(raw)
         val parsed = System.nanoTime()
-        val matches = findMatches(conversation.messages.map { m -> m.versions.map { v -> v.parts.map { it.text } } }, "MARKER")
+        val matches = conversation.messages.flatMap { message -> message.versions.flatMap { version ->
+            version.parts.flatMap { part -> SearchableReaderText(part.text).ranges(normalizeReaderQuery("MARKER")) }
+        } }
         val searched = System.nanoTime()
         assertEquals(1000, conversation.messages.size)
         assertEquals(1000, matches.size)

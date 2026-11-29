@@ -7,19 +7,15 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.relocation.bringIntoViewRequester
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.background
-import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.selection.SelectionContainer
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -27,28 +23,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.clearAndSetSemantics
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalSoftwareKeyboardController
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import io.noties.markwon.Markwon
-import io.noties.markwon.AbstractMarkwonPlugin
-import io.noties.markwon.MarkwonConfiguration
-import io.noties.markwon.ext.tables.TablePlugin
-import io.noties.markwon.ext.strikethrough.StrikethroughPlugin
-import io.noties.markwon.linkify.LinkifyPlugin
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.text.DateFormat
 import java.util.Date
-import java.util.Locale
 
 class MainActivity : ComponentActivity() {
     @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
@@ -127,13 +110,22 @@ fun ReaderApp() {
     var backRequest by remember { mutableIntStateOf(0) }
     BackHandler(active != null) { backRequest++ }
     BackHandler(active == null && librarySearch) { librarySearch = false }
-    val interfaceScale = (fontSize / 17f).coerceIn(.85f, 1.30f)
+    val interfaceScale = fontSize / 17f
     val typography = remember(interfaceScale) { readerInterfaceTypography(interfaceScale) }
     MaterialTheme(colorScheme = if (theme == "Dark" || (theme == "System" && isSystemInDarkTheme())) Night else Day, typography = typography) {
         if (showWhatsNew) AlertDialog(onDismissRequest = { showWhatsNew = false; store.preferences.edit().putInt("lastSeenVersionCode", BuildConfig.VERSION_CODE).apply() },
             title = { Text("What’s new in ${BuildConfig.VERSION_NAME}") },
-            text = { Text("• Check GitHub for new versions from Settings.\n• More compact Settings with font previews.\n• Improved prompt navigation and generation information.") },
-            confirmButton = { TextButton(onClick = { showWhatsNew = false; store.preferences.edit().putInt("lastSeenVersionCode", BuildConfig.VERSION_CODE).apply() }) { Text("Got it") } })
+            text = { Column {
+                Text(
+                    "• Pinch while reading to change text size.\n" +
+                    "• More compact Settings with font previews.\n" +
+                    "• The percentage tile fills from left to right as you read.\n" +
+                    "• Copy reply sits across from Generation info.\n" +
+                    "• Recent conversations show up to two lines from where you left off."
+                )
+                TextButton(shape = androidx.compose.foundation.shape.RoundedCornerShape(8.dp), onClick = { context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse("https://github.com/jen9czech/lm-studio-conversation-reader/releases/latest"))) }) { Text("Check GitHub for more information") }
+            } },
+            confirmButton = { TextButton(shape = androidx.compose.foundation.shape.RoundedCornerShape(8.dp), onClick = { showWhatsNew = false; store.preferences.edit().putInt("lastSeenVersionCode", BuildConfig.VERSION_CODE).apply() }) { Text("Got it") } })
         LaunchedEffect(showWhatsNew) { if (!showWhatsNew) store.preferences.edit().putInt("lastSeenVersionCode", BuildConfig.VERSION_CODE).apply() }
         Scaffold(
             topBar = {
@@ -170,7 +162,7 @@ fun ReaderApp() {
                     refresh()
                 } })
                 }
-                if (active != null) Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) { key(active.id) { ConversationReader(active, store, fontSize, readerStyle, collapsePrompts, backRequest, resumeReading, onBack = { activeReference = null; activeEntry = null; libraryRevision++ }, onPreferences = { settings = true }) } }
+                if (active != null) Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) { key(active.id) { ConversationReader(active, store, fontSize, readerStyle, collapsePrompts, backRequest, resumeReading, onFontSizeChange = { fontSize = it; store.preferences.edit().putFloat("font", it).apply() }, onBack = { activeReference = null; activeEntry = null; libraryRevision++ }, onPreferences = { settings = true }) } }
                 if (busy) LinearProgressIndicator(Modifier.fillMaxWidth().align(Alignment.TopCenter))
             }
         }
@@ -378,21 +370,9 @@ private fun Library(entries: List<ImportedConversation>, busy: Boolean, store: L
                 source != "Imported" || entries.any { it.id == store.referenceId(item.reference) }
             }
             if (!showSearch && source !in listOf("Recent", "Bookmarked") && (source != "Models" || selectedModel == null) && (source != "Folders" || path.isEmpty()) && last != null) {
-                Card(onClick = { onReferenceOpen(last.reference, true) }, colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer), shape = RoundedCornerShape(24.dp), modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
-                    Column(Modifier.padding(horizontal = 14.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                        Text("Continue reading", color = MaterialTheme.colorScheme.onPrimaryContainer, style = MaterialTheme.typography.labelSmall)
-                        Text(last.title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall)
-                        if (last.excerpt.isNotBlank()) Text(last.excerpt, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
-                        store.referenceId(last.reference)?.let { id ->
-                            if (store.preferences.contains("readingProgress_$id")) {
-                                val progress = store.preferences.getInt("readingProgress_$id", 0).coerceIn(0, 100)
-                                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                    LinearProgressIndicator(progress = { progress / 100f }, modifier = Modifier.weight(1f).height(4.dp))
-                                    Text("$progress%", style = MaterialTheme.typography.labelSmall)
-                                }
-                            }
-                        }
-                    }
+                val progress = store.referenceId(last.reference)?.let(store::readingProgress)
+                ResumeReadingCard(last, progress, Modifier.padding(bottom = 8.dp)) {
+                    onReferenceOpen(last.reference, true)
                 }
             }
         }
@@ -415,7 +395,26 @@ private fun Library(entries: List<ImportedConversation>, busy: Boolean, store: L
             "Imported" -> "Search imported titles"
             else -> "Search titles"
         })
-        Column(Modifier.weight(1f).padding(horizontal = 16.dp)) content@{
+        val currentSelectView by rememberUpdatedState(::selectView)
+        val librarySwipe = if (!showSearch && visibleScreen) Modifier.pointerInput(source, librarySource) {
+            var distance = 0f
+            detectHorizontalDragGestures(
+                onDragStart = { distance = 0f },
+                onHorizontalDrag = { _, amount -> distance += amount },
+                onDragEnd = {
+                    if (kotlin.math.abs(distance) >= 48.dp.toPx()) {
+                        val direction = if (distance < 0f) 1 else -1
+                        val views = if (source in BrowsingViews) {
+                            BrowsingViews + listOf("Recent", "Bookmarked")
+                        } else {
+                            listOf(librarySource, "Recent", "Bookmarked")
+                        }
+                        views.getOrNull(views.indexOf(source) + direction)?.let(currentSelectView)
+                    }
+                }
+            )
+        } else Modifier
+        Column(Modifier.weight(1f).then(librarySwipe).padding(horizontal = 16.dp)) content@{
             if (source == "Models") {
                 ModelLibraryView(header, modelItems, if (showSearch) query else "", showSearch, clearSearch, bookmarkedIds, modelSortField, modelDescending,
                     onSort = { field, desc -> modelSortField = field; modelDescending = desc; store.preferences.edit().putString("modelConversationSort:${selectedModel.orEmpty()}", field).putBoolean("modelConversationDescending:${selectedModel.orEmpty()}", desc).apply() },
@@ -443,12 +442,17 @@ private fun Library(entries: List<ImportedConversation>, busy: Boolean, store: L
                         }
                         items(sortedCards, key = { it.reference }) { card ->
                             val id = store.referenceId(card.reference)
-                            val isRecent = source == "Recent"
-                            val displayedDate = cardSortDate(isRecent, card, cardDates[id]).takeIf { it > 0 }
-                            LibraryConversationCard(card.title, cardWords[id], displayedDate,
-                                id in bookmarkedIds, onOpen = { onReferenceOpen(card.reference, false) },
-                                onBookmark = { id?.let { store.reading.setBookmarked(it, it !in bookmarkedIds); localRevision++ } },
-                                lastOpened = isRecent, prompts = cardPrompts[id])
+                            if (source == "Recent") {
+                                ResumeReadingCard(card, id?.let(store::readingProgress), Modifier.padding(bottom = 8.dp), inRecent = true) {
+                                    onReferenceOpen(card.reference, true)
+                                }
+                            } else {
+                                val displayedDate = cardSortDate(false, card, cardDates[id]).takeIf { it > 0 }
+                                LibraryConversationCard(card.title, cardWords[id], displayedDate,
+                                    id in bookmarkedIds, onOpen = { onReferenceOpen(card.reference, false) },
+                                    onBookmark = { id?.let { store.reading.setBookmarked(it, it !in bookmarkedIds); localRevision++ } },
+                                    prompts = cardPrompts[id])
+                            }
                         }
                     }
                     LazyScrollSlider(activeList, sortedCards.map { it.reference })
@@ -518,7 +522,7 @@ private fun Library(entries: List<ImportedConversation>, busy: Boolean, store: L
                     if (entries.isNotEmpty() || busy) {
                         LibrarySortControl("Conversations", listOf("Date", "Name", "Length"), sortField, descending,
                             summary = "${filtered.size} ${if (filtered.size == 1) "file" else "files"}",
-                            action = { TextButton(onClick = onImport, enabled = !busy, contentPadding = PaddingValues(horizontal = 6.dp)) {
+                            action = { TextButton(shape = androidx.compose.foundation.shape.RoundedCornerShape(8.dp), onClick = onImport, enabled = !busy, contentPadding = PaddingValues(horizontal = 6.dp)) {
                                 Text("+ Import JSON", style = MaterialTheme.typography.labelMedium)
                             } },
                             onSort = sortConversations)
@@ -530,8 +534,8 @@ private fun Library(entries: List<ImportedConversation>, busy: Boolean, store: L
                             Text(if (linkedFolder == null) "Open your LM Studio conversations" else "No imported conversations",
                                 style = MaterialTheme.typography.titleMedium)
                             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                if (linkedFolder == null) Button(onClick = linkFolder) { Text("Link a folder") }
-                                FilledTonalButton(onClick = onImport) { Text("Import files") }
+                                if (linkedFolder == null) Button(shape = androidx.compose.foundation.shape.RoundedCornerShape(8.dp), onClick = linkFolder) { Text("Link a folder") }
+                                FilledTonalButton(shape = androidx.compose.foundation.shape.RoundedCornerShape(8.dp), onClick = onImport) { Text("Import files") }
                             }
                             if (linkedFolder == null) folderError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                         }
@@ -552,133 +556,8 @@ private fun Library(entries: List<ImportedConversation>, busy: Boolean, store: L
         }
         LibraryBottomNavigation(source) { mode -> selectView(if (mode == "Library") librarySource else mode) }
     }
-    removing?.let { entry -> AlertDialog(onDismissRequest = { removing = null }, title = { Text("Remove from library?") }, text = { Text("The imported copy of “${entry.metadata.title}” will be removed. Your original JSON file will remain unchanged.") }, confirmButton = { TextButton(onClick = { onRemove(entry); removing = null }) { Text("Remove") } }, dismissButton = { TextButton(onClick = { removing = null }) { Text("Cancel") } }) }
+    removing?.let { entry -> AlertDialog(onDismissRequest = { removing = null }, title = { Text("Remove from library?") }, text = { Text("The imported copy of “${entry.metadata.title}” will be removed. Your original JSON file will remain unchanged.") }, confirmButton = { TextButton(shape = androidx.compose.foundation.shape.RoundedCornerShape(8.dp), onClick = { onRemove(entry); removing = null }) { Text("Remove") } }, dismissButton = { TextButton(shape = androidx.compose.foundation.shape.RoundedCornerShape(8.dp), onClick = { removing = null }) { Text("Cancel") } }) }
 }
-
-@Composable
-internal fun ConversationInfoDialog(entry: LibraryEntry, versions: Map<Int, Int>, onDismiss: () -> Unit) {
-    val conversation = entry.conversation
-    val words = entry.words
-    val context = LocalContext.current
-    var browserError by remember { mutableStateOf<String?>(null) }
-    val numberFormat = remember { java.text.NumberFormat.getIntegerInstance() }
-    ReaderDetailScreen("Conversation info", onDismiss, compact = true) {
-        Text(conversation.title, style = MaterialTheme.typography.headlineSmall)
-        DetailSection("Overview", compact = true) {
-            InfoRow("Created", date(conversation.createdAt))
-            val counts = remember(conversation, versions) { conversation.messageCounts(versions) }
-            InfoRow("Prompts", numberFormat.format(counts.prompts))
-            InfoRow("Replies", numberFormat.format(counts.replies))
-            InfoRow("Total messages", numberFormat.format(counts.total))
-            InfoRow("Words", numberFormat.format(words))
-            val tokenCount = conversation.savedTokenCount ?: conversation.selectedGeneratedTokens(versions)
-            InfoRow("Tokens", tokenCount?.let { numberFormat.format(it) } ?: "Not recorded")
-            if (tokenCount != null) Text(if (conversation.savedTokenCount != null) "Token count saved by LM Studio" else "Generated tokens in selected replies", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
-        }
-        DetailSection("File", compact = true) {
-            val uriForText = entry.textUri ?: entry.sourceUri
-            Text(entry.fileName.ifBlank { "Filename unavailable" }, modifier = Modifier.padding(vertical = 4.dp).then(if (uriForText != null) Modifier.clickable {
-                browserError = try {
-                    context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW).setDataAndType(uriForText, "text/plain").addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION))
-                    null
-                } catch (_: Exception) { "No text reader could open this file. Install a text editor or choose another reader." }
-            } else Modifier), color = if (uriForText != null) readerLinkColor() else MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.bodyLarge.copy(textDecoration = if (uriForText != null) androidx.compose.ui.text.style.TextDecoration.Underline else null))
-
-            InfoRow("Size", entry.fileSize?.let { android.text.format.Formatter.formatShortFileSize(context, it) } ?: "Not available")
-
-            entry.sourceUri?.let { uri ->
-                FilledTonalButton(onClick = {
-                    val parent = runCatching {
-                        if (android.provider.DocumentsContract.isTreeUri(uri)) {
-                            val id = android.provider.DocumentsContract.getDocumentId(uri)
-                            android.provider.DocumentsContract.buildDocumentUriUsingTree(uri, id.substringBeforeLast('/', android.provider.DocumentsContract.getTreeDocumentId(uri)))
-                        } else null
-                    }.getOrNull()
-                    browserError = try {
-                        check(parent != null)
-                        val intent = android.content.Intent(android.content.Intent.ACTION_VIEW).setDataAndType(parent, "vnd.android.document/directory").addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                        context.startActivity(intent); null
-                    } catch (_: Exception) {
-                        try {
-                            context.startActivity(android.content.Intent(android.content.Intent.ACTION_OPEN_DOCUMENT).setType("*/*").addCategory(android.content.Intent.CATEGORY_OPENABLE).putExtra(android.provider.DocumentsContract.EXTRA_INITIAL_URI, parent ?: uri))
-                            null
-                        } catch (_: Exception) { "No compatible file browser is available. Open your Files app and locate ${entry.fileName}." }
-                    }
-                }, modifier = Modifier.padding(top = 4.dp)) { Text("Show in file browser") }
-            }
-            browserError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-        }
-        DetailSection("Models", compact = true) {
-            if (conversation.models.isEmpty()) Text("Not recorded", style = MaterialTheme.typography.bodyMedium)
-            conversation.models.forEach { model -> ConversationModelAction(model) }
-        }
-        if (conversation.systemPrompt.isNotBlank()) {
-            DetailSection("System prompt", compact = true) {
-                SelectionContainer { Text(conversation.systemPrompt, style = MaterialTheme.typography.bodyMedium) }
-            }
-        }
-    }
-}
-
-@Composable
-internal fun Stats(stats: GenerationStats, trailingActions: @Composable RowScope.() -> Unit = {}) {
-    var expanded by remember { mutableStateOf(false) }
-    Column(Modifier.padding(top = 12.dp)) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            TextButton(onClick = { expanded = !expanded }, contentPadding = PaddingValues(0.dp)) { Text(if (expanded) "Hide generation info ↑" else "Generation info ↓", style = MaterialTheme.typography.labelSmall) }
-            Spacer(Modifier.weight(1f))
-            trailingActions()
-        }
-        if (expanded) Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            listOf(
-                "Generation speed" to (stats.speed?.let { "${decimal(it)} tok/s" } ?: "Not recorded"),
-                "Time to first token" to (stats.firstToken?.let { "${decimal(it)} s" } ?: "Not recorded"),
-                "Total generation time" to (stats.duration?.let { "${decimal(it)} s" } ?: "Not recorded"),
-                "Prompt tokens" to (stats.prompt?.toString() ?: "Not recorded"),
-                "Generated tokens" to (stats.generated?.toString() ?: "Not recorded"),
-                "Total tokens" to (stats.total?.toString() ?: "Not recorded"),
-                "Stop reason" to (if (stats.stop == "eosFound") "EOS token found" else stats.stop ?: "Not recorded")
-            ).forEach { (label, value) ->
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Text(value, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-            }
-        }
-    }
-}
-
-@Composable
-internal fun rememberMarkdownRenderer(): Markwon {
-    val context = LocalContext.current
-    return remember(context) { createMarkdownRenderer(context) }
-}
-
-internal fun createMarkdownRenderer(context: android.content.Context): Markwon = Markwon.builder(context).usePlugin(TablePlugin.create(context)).usePlugin(StrikethroughPlugin.create()).usePlugin(LinkifyPlugin.create())
-        .usePlugin(object : AbstractMarkwonPlugin() {
-            override fun configureSpansFactory(builder: io.noties.markwon.MarkwonSpansFactory.Builder) {
-                builder.appendFactory(org.commonmark.node.Heading::class.java) { _, props ->
-                    val level = io.noties.markwon.core.CoreProps.HEADING_LEVEL.require(props)
-                    if (level == 1) arrayOf(ReadingHeading(level), android.text.style.StyleSpan(android.graphics.Typeface.BOLD))
-                    else ReadingHeading(level)
-                }
-            }
-
-            override fun configureTheme(builder: io.noties.markwon.core.MarkwonTheme.Builder) {
-                builder.headingTextSizeMultipliers(floatArrayOf(1f, 1f, 1f, 1f, 1f, 1f))
-                    .blockMargin(4)
-                    .isLinkUnderlined(true)
-            }
-            override fun configureConfiguration(builder: MarkwonConfiguration.Builder) {
-                builder.linkResolver { view, link ->
-                    val uri = android.net.Uri.parse(link)
-                    if (uri.scheme?.lowercase() in listOf("https", "http", "mailto")) runCatching {
-                        view.context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, uri))
-                    }
-                }
-            }
-        }).build()
 
 internal fun date(timestamp: Long?) = timestamp?.let { DateFormat.getDateInstance(DateFormat.MEDIUM).format(Date(it)) } ?: "Date not recorded"
-private fun decimal(value: Double) = String.format(Locale.getDefault(), "%.2f", value)
 

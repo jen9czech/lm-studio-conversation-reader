@@ -45,7 +45,7 @@ internal fun LibrarySortControl(label: String, fields: List<String>, field: Stri
                 if (summary != null) Text(summary, Modifier.weight(1f), style = MaterialTheme.typography.labelSmall, maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
                 if (inlineAction && action != null) action()
                 Box(modifier = if (summary == null) Modifier else Modifier.widthIn(max = sortWidth), contentAlignment = Alignment.CenterEnd) {
-                    TextButton(onClick = { open = true }, contentPadding = PaddingValues(horizontal = 6.dp)) {
+                    TextButton(shape = androidx.compose.foundation.shape.RoundedCornerShape(8.dp), onClick = { open = true }, contentPadding = PaddingValues(horizontal = 6.dp)) {
                         Text("$field ${if (descending) "↓" else "↑"}",
                             style = MaterialTheme.typography.labelSmall, modifier = Modifier.weight(1f, fill = false), maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
                         Spacer(Modifier.width(6.dp))

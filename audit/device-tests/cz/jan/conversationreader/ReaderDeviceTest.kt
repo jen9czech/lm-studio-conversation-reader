@@ -2,6 +2,7 @@ package cz.jan.conversationreader
 
 import android.content.Context
 import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.test.core.app.ActivityScenario
@@ -65,6 +66,59 @@ class ReaderDeviceTest {
         }
     }
 
+    @Test fun readingPercentageTileFillsFromLeftToRight() {
+        ActivityScenario.launch(MainActivity::class.java).use {
+            openConversation()
+            val progress = compose.onNodeWithContentDescription("Reading progress:", substring = true)
+            val initial = progress.captureToImage().asAndroidBitmap()
+            compose.onNodeWithContentDescription("Next prompt").assertIsEnabled().performClick()
+            compose.waitUntil(10_000) {
+                compose.onAllNodesWithContentDescription("Reading progress: 0 percent").fetchSemanticsNodes().isEmpty()
+            }
+            val description = progress.fetchSemanticsNode().config[androidx.compose.ui.semantics.SemanticsProperties.ContentDescription].single()
+            val percent = description.removePrefix("Reading progress: ").removeSuffix(" percent").toInt()
+            val advanced = progress.captureToImage().asAndroidBitmap()
+            val boundary = advanced.width * percent / 100
+            val inside = boundary - 3
+            val outside = boundary + 3
+            for (y in listOf(advanced.height / 4, advanced.height * 3 / 4)) {
+                assertNotEquals(initial.getPixel(inside, y), advanced.getPixel(inside, y))
+                assertEquals(initial.getPixel(outside, y), advanced.getPixel(outside, y))
+            }
+
+            compose.onNodeWithContentDescription("Previous prompt").performClick()
+            compose.waitUntil(10_000) {
+                compose.onAllNodesWithContentDescription("Reading progress: 0 percent").fetchSemanticsNodes().isNotEmpty()
+            }
+            val reset = progress.captureToImage().asAndroidBitmap()
+            assertEquals(initial.getPixel(inside, initial.height / 4), reset.getPixel(inside, reset.height / 4))
+        }
+    }
+
+    @Test fun pinchAdjustsSavedTextSizeAndPreferences() {
+        ActivityScenario.launch(MainActivity::class.java).use {
+            openConversation()
+            compose.onNode(hasScrollToIndexAction()).performTouchInput {
+                val x = width * .5f
+                val y = height * .5f
+                down(0, Offset(x, y - 50f))
+                down(1, Offset(x, y + 50f))
+                moveTo(0, Offset(x, y - 130f))
+                moveTo(1, Offset(x, y + 130f))
+            }
+            compose.onNodeWithText("Reading preview").assertIsDisplayed()
+            compose.onNodeWithText("Text size: 26 sp").assertIsDisplayed()
+            compose.onNode(hasScrollToIndexAction()).performTouchInput {
+                up(1)
+                up(0)
+            }
+            compose.waitUntil(10_000) { context.getSharedPreferences("reader", Context.MODE_PRIVATE).getFloat("font", 17f) > 17f }
+            val savedSize = context.getSharedPreferences("reader", Context.MODE_PRIVATE).getFloat("font", 17f)
+            compose.onNodeWithContentDescription("Reading preferences").performClick()
+            compose.onNodeWithText("${savedSize.toInt()} sp").assertIsDisplayed()
+        }
+    }
+
     @Test fun atomicStorageReplacesExistingFileOnAndroid() {
         val file = File.createTempFile("quality-atomic-", ".json", context.cacheDir)
         try {
@@ -107,6 +161,73 @@ class ReaderDeviceTest {
         directory.resolve("$name.png").outputStream().use { bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
     }
 
+    @Test fun recentCardsShowTwoExcerptLinesWithoutTheContinueReadingLabel() {
+        val store = LibraryStore(context)
+        val imported = store.load().first.single { it.id == "device-quality" }
+        val reference = store.reference(imported)
+        val excerpt = "Sunlight crossed the garden path. The morning was still, and the trees cast long shadows across the grass as the birds began to sing."
+        store.reading.record(store.openReference(reference), reference, excerpt)
+
+        ActivityScenario.launch(MainActivity::class.java).use {
+            fun excerptLineCount(): Int {
+                val layouts = mutableListOf<androidx.compose.ui.text.TextLayoutResult>()
+                compose.onNodeWithText(excerpt, useUnmergedTree = true).assertIsDisplayed()
+                    .performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.GetTextLayoutResult) { it(layouts) }
+                return layouts.single().lineCount
+            }
+
+            compose.waitUntil(20_000) { compose.onAllNodesWithText("Continue reading").fetchSemanticsNodes().isNotEmpty() }
+            assertEquals(1, excerptLineCount())
+            compose.onNodeWithContentDescription("Recent").performClick()
+            compose.onNodeWithText("Recent conversations").assertIsDisplayed()
+            compose.onNodeWithText("Continue reading").assertDoesNotExist()
+            assertEquals(2, excerptLineCount())
+        }
+    }
+
+    @Test fun replyActionsAndProgressHaveSeparateSpace() {
+        context.filesDir.resolve("conversations/footer-layout.json").writeText(
+            """
+            {"name":"Reader footer layout","messages":[
+              {"versions":[{"role":"user","content":"Describe a quiet garden."}]},
+              {"versions":[{"role":"assistant","steps":[{"type":"contentBlock",
+                "content":"# The garden\n\nThe garden is quiet in the early morning.\n\nSunlight falls across the path.",
+                "genInfo":{"stats":{"predictedTokensCount":42,"stopReason":"eosFound"}}}]}]},
+              {"versions":[{"role":"user","content":"Continue the description."}]}
+            ]}
+            """.trimIndent()
+        )
+        ActivityScenario.launch(MainActivity::class.java).use {
+            compose.waitUntil(20_000) { compose.onAllNodesWithText("Reader footer layout").fetchSemanticsNodes().isNotEmpty() }
+            compose.onAllNodesWithText("Reader footer layout").onLast().performClick()
+            val reader = compose.onNode(hasScrollToIndexAction())
+            reader.performScrollToNode(hasText("Generation info ↓"))
+            val info = compose.onNodeWithText("Generation info ↓").assertIsDisplayed()
+            val copy = compose.onNodeWithContentDescription("Copy reply").assertIsDisplayed()
+            val infoBounds = info.getUnclippedBoundsInRoot()
+            val copyBounds = copy.getUnclippedBoundsInRoot()
+            assertEquals(
+                (infoBounds.top.value + infoBounds.bottom.value) / 2f,
+                (copyBounds.top.value + copyBounds.bottom.value) / 2f,
+                1f
+            )
+            assertTrue(copyBounds.left.value - infoBounds.right.value >= 16f)
+
+            val previous = compose.onNodeWithContentDescription("Previous prompt").assertIsDisplayed().getUnclippedBoundsInRoot()
+            val progress = compose.onNodeWithContentDescription("Reading progress:", substring = true).assertIsDisplayed().getUnclippedBoundsInRoot()
+            val next = compose.onNodeWithContentDescription("Next prompt").assertIsDisplayed().getUnclippedBoundsInRoot()
+            assertTrue(previous.right < progress.left)
+            assertTrue(progress.right < next.left)
+            assertTrue(previous.bottom.value - previous.top.value >= 48f)
+            assertTrue(next.bottom.value - next.top.value >= 48f)
+            capture("reader-footer")
+
+            info.performClick()
+            reader.performScrollToNode(hasText("Stop reason: EOS token found"))
+            compose.onNodeWithText("Stop reason: EOS token found").assertIsDisplayed()
+        }
+    }
+
     @Test fun redesignedLibraryReaderSettingsAndSearch() {
         val directory = File(context.filesDir, "conversations")
         val extra = directory.resolve("device-quality.json")
@@ -127,8 +248,20 @@ class ReaderDeviceTest {
         check(LibraryStore(context).load().first.any { it.id == "design-0" })
         ActivityScenario.launch(MainActivity::class.java).use {
             compose.waitUntil(20_000) { compose.onAllNodesWithText("Fairytale").fetchSemanticsNodes().isNotEmpty() }
-            compose.onNodeWithText("Library").assertIsSelected()
+            compose.onNodeWithContentDescription("Library").assertIsSelected()
             capture("library")
+            compose.onRoot().performTouchInput { swipeRight(startX = width * .2f, endX = width * .8f) }
+            compose.onNode(hasText("Models") and isSelected()).assertIsDisplayed()
+            compose.onRoot().performTouchInput { swipeLeft(startX = width * .8f, endX = width * .2f) }
+            compose.onNode(hasText("Imported") and isSelected()).assertIsDisplayed()
+            compose.onRoot().performTouchInput { swipeLeft(startX = width * .8f, endX = width * .2f) }
+            compose.onNodeWithContentDescription("Recent").assertIsSelected()
+            compose.onRoot().performTouchInput { swipeLeft(startX = width * .8f, endX = width * .2f) }
+            compose.onNodeWithContentDescription("Bookmarked").assertIsSelected()
+            compose.onRoot().performTouchInput { swipeRight(startX = width * .2f, endX = width * .8f) }
+            compose.onNodeWithContentDescription("Recent").assertIsSelected()
+            compose.onRoot().performTouchInput { swipeRight(startX = width * .2f, endX = width * .8f) }
+            compose.onNode(hasText("Imported") and isSelected()).assertIsDisplayed()
             compose.onNodeWithContentDescription("Search").performClick()
             for (query in listOf("F", "Fa", "Fai", "Fairy")) {
                 compose.onNode(hasSetTextAction()).performTextReplacement(query)
@@ -146,7 +279,7 @@ class ReaderDeviceTest {
             compose.onNodeWithText("Aa").performClick()
             compose.onNodeWithText("Reading preferences").assertIsDisplayed()
             capture("reading-preferences")
-            compose.onNodeWithContentDescription("Close reading preferences").performClick()
+            InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
             compose.onNodeWithContentDescription("Back").performClick()
             compose.onNodeWithContentDescription("Settings").performClick()
             compose.onNodeWithText("Settings").assertIsDisplayed()

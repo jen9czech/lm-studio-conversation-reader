@@ -13,7 +13,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.unit.sp
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.layout.size
 import androidx.compose.ui.semantics.semantics
@@ -65,7 +64,6 @@ private fun bundledFamily(regular: Int, bold: Int, italic: Int, boldItalic: Int)
 )
 private val serifFamily = bundledFamily(R.font.liberation_serif_regular, R.font.liberation_serif_bold, R.font.liberation_serif_italic, R.font.liberation_serif_bolditalic)
 private val monoFamily = bundledFamily(R.font.courier_prime_regular, R.font.courier_prime_bold, R.font.courier_prime_italic, R.font.courier_prime_bolditalic)
-internal fun readerFontName(font: String): String = when (font) { "Serif" -> "Liberation Serif"; "Monospaced" -> "Courier Prime"; else -> "Sans-serif" }
 
 internal fun readerFontFamily(font: String): FontFamily = when (font) { "Serif" -> serifFamily; "Monospaced" -> monoFamily; else -> FontFamily.Default }
 

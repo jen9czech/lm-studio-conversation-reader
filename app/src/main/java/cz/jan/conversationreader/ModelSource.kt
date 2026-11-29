@@ -18,7 +18,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.text.style.TextOverflow
 import java.net.URI
 import java.net.URLEncoder
 
@@ -52,7 +51,7 @@ internal fun ModelSourceButton(model: String, modifier: Modifier = Modifier, sho
     val context = LocalContext.current
     var error by remember(model) { mutableStateOf(false) }
     Column(modifier) {
-        TextButton(contentPadding = if (showModelName) PaddingValues(horizontal = 8.dp, vertical = 8.dp) else androidx.compose.material3.ButtonDefaults.TextButtonContentPadding, onClick = {
+        TextButton(shape = androidx.compose.foundation.shape.RoundedCornerShape(8.dp), contentPadding = if (showModelName) PaddingValues(horizontal = 8.dp, vertical = 8.dp) else androidx.compose.material3.ButtonDefaults.TextButtonContentPadding, onClick = {
             error = runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(source.url))) }.isFailure
         }) {
             Text(if (showModelName) "$model ↗" else if (source.direct) "Open on Hugging Face ↗" else "Find on Hugging Face ↗",

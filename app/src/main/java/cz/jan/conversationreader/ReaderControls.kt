@@ -2,8 +2,11 @@ package cz.jan.conversationreader
 
 import android.content.Intent
 import android.net.Uri
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.horizontalScroll
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
@@ -131,9 +134,11 @@ private fun ToolbarTitle(title: String?, subtitle: String?) {
 
 @Composable
 fun InfoRow(label: String, value: String) {
-    Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-        Text(label, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
-        Text(value, Modifier.weight(1.5f), style = MaterialTheme.typography.bodyMedium)
+    val typography = MaterialTheme.typography.bodySmall
+    Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text(label, Modifier.weight(2f), style = typography, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(value, Modifier.weight(1f), style = typography,
+            textAlign = androidx.compose.ui.text.style.TextAlign.End)
     }
 }
 
@@ -163,10 +168,13 @@ fun PreferencesScreen(main: Boolean, folder: String?, fontSize: Float, theme: St
     if (main) {
         ReaderDetailScreen("Settings", onClose, compact = true) {
             Text("Linked folder", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            FilledTonalButton(onClick = onFolder, modifier = Modifier.fillMaxWidth(), contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp)) {
+            FilledTonalButton(shape = androidx.compose.foundation.shape.RoundedCornerShape(8.dp), onClick = onFolder, modifier = Modifier.fillMaxWidth(), contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp)) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(if (folder == null) "Link a folder" else "Change folder", style = MaterialTheme.typography.labelLarge)
-                    folder?.let { Text(Uri.decode(it).substringAfterLast(":"), Modifier.weight(1f), style = MaterialTheme.typography.bodySmall, textAlign = androidx.compose.ui.text.style.TextAlign.End, maxLines = 2, overflow = TextOverflow.Ellipsis) }
+                    if (folder == null) Text("Link a folder", style = MaterialTheme.typography.labelLarge)
+                    else Column(Modifier.fillMaxWidth()) {
+                        Text(Uri.decode(folder).substringAfterLast(":"), style = MaterialTheme.typography.bodyLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        Text("Change folder", Modifier.fillMaxWidth(), style = MaterialTheme.typography.labelSmall, textAlign = androidx.compose.ui.text.style.TextAlign.End)
+                    }
                 }
             }
             Spacer(Modifier.height(8.dp))
@@ -178,13 +186,7 @@ fun PreferencesScreen(main: Boolean, folder: String?, fontSize: Float, theme: St
                 Switch(collapse, onCollapse, modifier = Modifier.semantics { contentDescription = "Collapse by prompts" })
             }
             Spacer(Modifier.height(8.dp))
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text("Text size", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
-                Text("${fontSize.toInt()} sp", style = MaterialTheme.typography.labelLarge)
-            }
-            Slider(fontSize, onFont, valueRange = 14f..26f, steps = 11, modifier = Modifier.semantics {
-                contentDescription = "Text size"; stateDescription = "${fontSize.toInt()} sp"
-            })
+            TextSizeControls(fontSize, onFont)
             Spacer(Modifier.height(8.dp))
             Text("Theme", style = MaterialTheme.typography.titleMedium)
             Row(Modifier.fillMaxWidth().selectableGroup(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -192,7 +194,7 @@ fun PreferencesScreen(main: Boolean, folder: String?, fontSize: Float, theme: St
             }
             Spacer(Modifier.height(8.dp))
             Text("About", style = MaterialTheme.typography.titleMedium)
-            TextButton(onClick = { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/jen9czech/lm-studio-conversation-reader"))) },
+            TextButton(shape = androidx.compose.foundation.shape.RoundedCornerShape(8.dp), onClick = { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/jen9czech/lm-studio-conversation-reader"))) },
                 contentPadding = PaddingValues(horizontal = 0.dp), modifier = Modifier.semantics { onClick(label = "Open GitHub project", action = null) }) {
                 Text("Version ${BuildConfig.VERSION_NAME} (build ${BuildConfig.VERSION_CODE}) · ${BuildConfig.UPDATED_DATE} ↗", style = MaterialTheme.typography.labelMedium)
             }
@@ -201,13 +203,10 @@ fun PreferencesScreen(main: Boolean, folder: String?, fontSize: Float, theme: St
         return
     }
     val controls: @Composable ColumnScope.() -> Unit = {
-        DetailSection("Text size", compact = true, largerHeading = true) {
-            Text("${fontSize.toInt()} sp", style = MaterialTheme.typography.titleMedium)
-            Slider(fontSize, onFont, valueRange = 14f..26f, steps = 11, modifier = Modifier.semantics {
-                contentDescription = "Text size"
-                stateDescription = "${fontSize.toInt()} sp"
-            })
-        }
+        TextSizeControls(fontSize, onFont)
+        Text("You can also pinch to change text size while reading.", modifier = Modifier.fillMaxWidth(),
+            textAlign = androidx.compose.ui.text.style.TextAlign.End, style = MaterialTheme.typography.bodySmall,
+            fontStyle = androidx.compose.ui.text.font.FontStyle.Italic)
         DetailSection("Font", compact = true, largerHeading = true) {
             FontChoices(style, onStyle)
         }
@@ -219,6 +218,48 @@ fun PreferencesScreen(main: Boolean, folder: String?, fontSize: Float, theme: St
 
     }
     ControlsSheet("Reading preferences", onClose, allowPartial = true, content = controls)
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun TextSizeControls(fontSize: Float, onFont: (Float) -> Unit) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text("Text size", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+        Surface(shape = MaterialTheme.shapes.small, color = MaterialTheme.colorScheme.secondaryContainer) {
+            Text("${fontSize.toInt()} sp", Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                style = MaterialTheme.typography.labelLarge)
+        }
+    }
+    val active = MaterialTheme.colorScheme.primary
+    val inactive = MaterialTheme.colorScheme.surfaceVariant
+    Slider(
+        value = fontSize, onValueChange = onFont, valueRange = 14f..26f, steps = 11,
+        modifier = Modifier.fillMaxWidth().semantics {
+            contentDescription = "Text size"
+            stateDescription = "${fontSize.toInt()} sp"
+        },
+        thumb = {
+            Surface(
+                modifier = Modifier.size(20.dp),
+                shape = androidx.compose.foundation.shape.CircleShape,
+                color = active
+            ) {}
+        },
+        track = { state ->
+            Canvas(Modifier.fillMaxWidth().height(4.dp)) {
+                val leftToRight = layoutDirection == LayoutDirection.Ltr
+                val start = if (leftToRight) 0f else size.width
+                val end = size.width - start
+                val progress = ((state.value - 14f) / 12f).coerceIn(0f, 1f)
+                val center = size.height / 2f
+                drawLine(inactive, Offset(start, center), Offset(end, center), size.height, StrokeCap.Round)
+                if (progress > 0f) {
+                    drawLine(active, Offset(start, center), Offset(start + (end - start) * progress, center),
+                        size.height, StrokeCap.Round)
+                }
+            }
+        }
+    )
 }
 
 @Composable
@@ -247,7 +288,6 @@ internal fun ControlsSheet(title: String, onClose: () -> Unit, allowPartial: Boo
     ModalBottomSheet(onDismissRequest = onClose, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = expanded)) {
         Column(Modifier.fillMaxWidth().heightIn(max = height * .82f).padding(horizontal = 16.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = onClose) { Icon(painterResource(R.drawable.ic_back), "Close ${title.lowercase()}") }
                 Text(title, Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.titleLarge)
             }
             val scroll = rememberScrollState()

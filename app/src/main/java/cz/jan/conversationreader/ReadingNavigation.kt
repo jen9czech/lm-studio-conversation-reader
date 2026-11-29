@@ -1,14 +1,19 @@
 package cz.jan.conversationreader
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.unit.dp
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.unit.dp
 
 /** Content offsets include every message, even when its group is collapsed. Thinking is excluded. */
 internal fun readingOffsets(rows: List<ReaderRow>, rendered: Map<Int, RenderedVersion>, messageCount: Int): Pair<List<LongRange>, Long> {
@@ -41,7 +46,15 @@ internal fun readingOffsets(rows: List<ReaderRow>, rendered: Map<Int, RenderedVe
 
 /** Observe scrolling here to avoid remeasuring every reply on each update. */
 @Composable
-internal fun ReadingProgress(list: LazyListState, rows: List<ReaderRow>, rendered: Map<Int, RenderedVersion>, messageCount: Int, modifier: Modifier = Modifier, onProgress: (Int) -> Unit = {}) {
+internal fun ReadingProgress(
+    list: LazyListState,
+    rows: List<ReaderRow>,
+    rendered: Map<Int, RenderedVersion>,
+    messageCount: Int,
+    shape: Shape,
+    modifier: Modifier = Modifier,
+    onProgress: (Int) -> Unit = {}
+) {
     val (offsets, total) = remember(rows, rendered, messageCount) { readingOffsets(rows, rendered, messageCount) }
     val progress by remember(list, rows, offsets, total) { derivedStateOf {
         val index = list.firstVisibleItemIndex
@@ -57,5 +70,26 @@ internal fun ReadingProgress(list: LazyListState, rows: List<ReaderRow>, rendere
         }
     } }
     LaunchedEffect(progress) { onProgress(progress) }
-    Text("$progress%", modifier = modifier.semantics { contentDescription = "Reading progress: $progress percent" }, maxLines = 1, textAlign = androidx.compose.ui.text.style.TextAlign.Center, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    val colors = MaterialTheme.colorScheme
+    val fraction = progress / 100f
+    val track = lerp(colors.surfaceContainer, colors.secondaryContainer, 0.2f)
+    val fill = lerp(colors.surfaceContainer, colors.secondaryContainer, 0.55f + 0.45f * fraction)
+    Box(
+        modifier.heightIn(min = 48.dp)
+            .clip(shape)
+            .background(track)
+            .drawBehind {
+                drawRect(fill, size = size.copy(width = size.width * fraction))
+            }
+            .semantics(mergeDescendants = true) { contentDescription = "Reading progress: $progress percent" }
+            .padding(horizontal = 4.dp, vertical = 8.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            "$progress%",
+            maxLines = 1,
+            style = MaterialTheme.typography.labelMedium,
+            color = colors.onSurface
+        )
+    }
 }

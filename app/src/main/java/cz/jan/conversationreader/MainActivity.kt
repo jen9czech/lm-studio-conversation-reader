@@ -135,7 +135,7 @@ fun ReaderApp() {
             title = { Text("What’s new in ${BuildConfig.VERSION_NAME}") },
             text = { Column {
                 Text(
-                    "• Branch expansion and collapse buttons now match the reader navigation buttons."
+                    "• Text size is available in Reading preferences. Main Settings is simpler."
                 )
                 TextButton(shape = androidx.compose.foundation.shape.RoundedCornerShape(8.dp), onClick = { context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse("https://github.com/jen9czech/lm-studio-conversation-reader/releases"))) }) { Text("Recent updates on GitHub") }
             } },

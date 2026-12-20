@@ -25,14 +25,22 @@ Compatible with **LM Studio 0.4.28 (Build 2)** conversation JSON files.
   <tr>
     <td><img src="docs/screenshots/sorting.png" width="260" alt="Conversation sorting options for date, name, length and direction"></td>
     <td><img src="docs/screenshots/reading.png" width="260" alt="Formatted conversation with prompt and Markdown reply"></td>
-    <td><img src="docs/screenshots/settings.png" width="260" alt="Settings for linked folder, prompt previews, text size, theme and updates"></td>
+    <td><img src="docs/screenshots/settings.png" width="260" alt="Settings for linked folder, prompt previews, theme and updates"></td>
+  </tr>
+</table>
+
+<table>
+  <tr><th>Library and branches</th><th>Reading preferences</th></tr>
+  <tr>
+    <td><img src="docs/screenshots/library.png" width="260" alt="Library with an expanded conversation branch"></td>
+    <td><img src="docs/screenshots/preferences.png" width="260" alt="Reading preferences for text size, font and theme"></td>
   </tr>
 </table>
 
 ## Give your conversations a second life
 
 - **Bring the whole archive.** Link a folder on your phone and browse its original subfolders, or see every conversation in one list. Titles come from the conversation itself. Sort folders and models by name, and conversations by date, name or length. Models groups linked and imported conversations by the models used, including conversations with several models.
-- **Read comfortably.** Enjoy Markdown headings, tables, code blocks and selectable text. Thinking sections start collapsed and use Markdown when expanded. Choose the app’s system font, Times-like Liberation Serif or Courier Prime, adjust the text size, and switch between light, dark and system themes.
+- **Read comfortably.** Enjoy Markdown headings, tables, code blocks and selectable text. Thinking sections start collapsed and use Markdown when expanded. Choose the app’s system font, Times-like Liberation Serif or Courier Prime, adjust the text size in Reading preferences, and switch between light, dark and system themes.
 - **Find that answer again.** Library search filters the folder names, model names, or conversation titles shown at the current level. In All files, turn on **Include conversation text** to search replies and prompts offline with highlighted snippets. Search inside a conversation with a result counter and previous/next controls.
 - **Pick up where you left off.** Continue reading and Recent bring you back to your archive. A single star saves a conversation to Bookmarked. Remembered text positions help you pick up where you left off.
 - **Move through long conversations.** Collapse prompt-and-reply groups, jump through prompts and headings in Contents, or drag the scroll slider. When a prompt is open, the bottom bar shows prompt navigation and a reading progress slider that seeks through the conversation.

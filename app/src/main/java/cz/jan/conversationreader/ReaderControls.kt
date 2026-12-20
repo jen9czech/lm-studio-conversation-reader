@@ -237,8 +237,6 @@ fun PreferencesScreen(main: Boolean, folder: String?, fontSize: Float, theme: St
                 Switch(collapse, onCollapse, modifier = Modifier.semantics { contentDescription = "Collapse by prompts" })
             }
             Spacer(Modifier.height(8.dp))
-            TextSizeControls(fontSize, onFont)
-            Spacer(Modifier.height(8.dp))
             Text("Theme", style = MaterialTheme.typography.titleMedium)
             Row(Modifier.fillMaxWidth().selectableGroup(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 listOf("Light", "Dark", "System").forEach { choice -> ThemeChoice(choice, theme, onTheme, Modifier.weight(1f)) }

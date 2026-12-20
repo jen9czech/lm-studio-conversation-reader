@@ -21,8 +21,8 @@ android {
         applicationId = "cz.jan.conversationreader"
         minSdk = 26
         targetSdk = 36
-        versionCode = 80
-        versionName = "0.10.43"
+        versionCode = 81
+        versionName = "0.10.44"
         buildConfigField("String", "UPDATED_DATE", "\"2026-12-20\"")
     }
     buildFeatures { compose = true; buildConfig = true }

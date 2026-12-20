@@ -35,7 +35,6 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import io.noties.markwon.Markwon
 import kotlinx.coroutines.*
-import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import java.lang.ref.WeakReference
@@ -45,6 +44,14 @@ import kotlin.math.roundToInt
 private val ReaderCornerRadius = 12.dp
 private val ReaderCardShape = RoundedCornerShape(ReaderCornerRadius)
 private val ReaderTextTopPadding = 8.dp
+
+private data class SearchOrigin(
+    val anchor: ReadingAnchor,
+    val versions: List<Int>,
+    val groups: List<Int>,
+    val prompts: Set<String>,
+    val thinking: Set<String>
+)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -76,6 +83,8 @@ fun ConversationReader(entry: LibraryEntry, store: LibraryStore, fontSize: Float
     }
     var expanded by rememberSaveable { mutableStateOf(if (resumeReading && saved != null) saved.openGroups.filter { it in groups }.ifEmpty { listOf(groups[saved.message]) } else emptyList()) }
     var pendingRaw by remember { mutableStateOf(saved?.json()) }
+    var pendingPromptStart by remember { mutableStateOf(false) }
+    var requestedGroup by remember { mutableStateOf<Int?>(null) }
     var jumpGeneration by remember { mutableIntStateOf(0) }
     val pending = ReadingAnchor.parse(pendingRaw)
     var expandedPrompts by remember { mutableStateOf(saved?.takeIf { (it.character > 0 || (resumeReading && it.rowKey?.startsWith("text:") == true)) && conversation.messages[it.message].versions[it.version].role == "user" }?.let { setOf("${it.message}:${it.version}") } ?: emptySet<String>()) }
@@ -87,7 +96,8 @@ fun ConversationReader(entry: LibraryEntry, store: LibraryStore, fontSize: Float
     var pendingFooter by remember { mutableStateOf<Int?>(null) }
     var liveAnchor by remember { mutableStateOf(saved ?: ReadingAnchor(0, versions[0] ?: 0)) }
     var query by rememberSaveable { mutableStateOf("") }
-    var searching by rememberSaveable { mutableStateOf(false) }
+    var searching by remember { mutableStateOf(false) }
+    var searchOrigin by remember { mutableStateOf<SearchOrigin?>(null) }
     var hit by remember { mutableIntStateOf(0) }
     var info by remember { mutableStateOf(false) }
     var contentsAnchor by remember { mutableStateOf<ReadingAnchor?>(null) }
@@ -145,6 +155,8 @@ fun ConversationReader(entry: LibraryEntry, store: LibraryStore, fontSize: Float
         }
     }
     val currentRows by rememberUpdatedState(rows)
+    val progressOffsets by rememberUpdatedState(remember(rows, rendered) { readingOffsets(rows, rendered, conversation.messages.size) })
+    var savedProgress by remember { mutableIntStateOf(store.readingProgress(entry.id) ?: 0) }
     val currentPending by rememberUpdatedState(pending)
     val currentRendered by rememberUpdatedState(rendered)
     val currentSearching by rememberUpdatedState(searching)
@@ -159,13 +171,15 @@ fun ConversationReader(entry: LibraryEntry, store: LibraryStore, fontSize: Float
         return part.text.subSequence(offset, (offset + 150).coerceAtMost(part.text.length)).toString().trim()
     }
     fun saveResumePosition(anchor: ReadingAnchor) {
-        if (currentSearching || (collapsePrompts && expanded.isEmpty())) return
-        store.reading.saveResumeAnchor(entry.id, anchor.copy(openGroups = expanded))
+        if (currentSearching || currentRendered.isEmpty() || (collapsePrompts && groups.getOrNull(anchor.message) !in expanded)) return
+        val (offsets, total) = progressOffsets
+        savedProgress = readingPercentage(list, currentRows, offsets, total, conversation.messages.size)
+        store.reading.saveResumeAnchor(entry.id, anchor.copy(openGroups = expanded), savedProgress)
         store.reading.record(entry, store.reference(entry), excerpt(anchor))
     }
     fun capture(): ReadingAnchor {
         val row = currentRows.getOrNull(list.firstVisibleItemIndex) ?: return liveAnchor
-        if (row.kind == "promptPreview") return row.anchor
+        if (row.kind == "preview" || row.kind == "promptPreview") return row.anchor
         val block = row.block ?: list.layoutInfo.visibleItemsInfo.firstNotNullOfOrNull { item ->
             currentRows.getOrNull(item.index)?.takeIf { it.key == item.key }?.block
         } ?: return row.anchor
@@ -181,25 +195,55 @@ fun ConversationReader(entry: LibraryEntry, store: LibraryStore, fontSize: Float
         val row = currentRows.getOrNull(list.firstVisibleItemIndex) ?: return liveAnchor
         return capture().copy(rowKey = row.key, scrollOffset = list.firstVisibleItemScrollOffset, layoutKey = currentLayoutKey)
     }
-    fun jump(anchor: ReadingAnchor) {
+    fun jump(anchor: ReadingAnchor, promptStart: Boolean = false) {
         if (conversation.messages.isEmpty()) return
         jumpGeneration++
         val m = anchor.message.coerceIn(conversation.messages.indices)
         val v = anchor.version.coerceIn(conversation.messages[m].versions.indices)
-        if (conversation.messages[m].versions[v].role == "user") expandedPrompts = expandedPrompts + "$m:$v"
+        if (!promptStart && conversation.messages[m].versions[v].role == "user") expandedPrompts = expandedPrompts + "$m:$v"
         selectedVersions = selectedVersions.toMutableList().apply { set(m, v) }
         highlightedGroup = groups[m]
         expanded = (expanded + groups[m]).distinct()
         if (conversation.messages[m].versions[v].parts.getOrNull(anchor.part)?.thinking == true) expandedThinking = expandedThinking + "$m:$v:${anchor.part}"
+        pendingPromptStart = promptStart
+        requestedGroup = groups[m].takeIf { promptStart }
         pendingRaw = anchor.copy(message = m, version = v).json()
         contentsAnchor = null
         if (!searching) keyboard?.hide()
     }
-    fun leaveSearch() { searching = false; keyboard?.hide() }
+    fun startSearch() {
+        searchOrigin = SearchOrigin(currentPending ?: captureViewport(), selectedVersions, expanded, expandedPrompts, expandedThinking)
+        searching = true
+    }
+    fun leaveSearch() {
+        searchOrigin?.let { origin ->
+            jumpGeneration++
+            selectedVersions = origin.versions
+            expanded = origin.groups
+            expandedPrompts = origin.prompts
+            expandedThinking = origin.thinking
+            highlightedGroup = groups.getOrNull(origin.anchor.message)
+            pendingPromptStart = false
+            requestedGroup = null
+            pendingRaw = origin.anchor.json()
+        }
+        searchOrigin = null
+        searching = false
+        keyboard?.hide()
+    }
     fun back() {
         when {
             searching -> leaveSearch()
-            collapsePrompts && expanded.isNotEmpty() -> { val anchor = currentPending ?: captureViewport(); saveResumePosition(anchor); val group = groups.getOrElse(anchor.message) { 0 }; expanded = emptyList(); scope.launch { groups.distinct().indexOf(group).takeIf { it >= 0 }?.let { list.scrollToItem(it) } } }
+            collapsePrompts && expanded.isNotEmpty() -> {
+                val anchor = captureViewport()
+                saveResumePosition(anchor)
+                highlightedGroup = groups.getOrNull(anchor.message)
+                jumpGeneration++
+                pendingPromptStart = false
+                requestedGroup = null
+                expanded = emptyList()
+                pendingRaw = anchor.json()
+            }
             else -> { if (currentPending == null) saveResumePosition(captureViewport()); onBack() }
         }
     }
@@ -207,6 +251,16 @@ fun ConversationReader(entry: LibraryEntry, store: LibraryStore, fontSize: Float
     LaunchedEffect(backRequest) { if (handledBack != backRequest) { handledBack = backRequest; back() } }
     LaunchedEffect(rows, pendingRaw) {
         if (pending != null && rows.isNotEmpty()) {
+            if (pendingPromptStart) {
+                val index = rows.indexOfFirst { it.kind == "header" && it.message == pending.message && it.version == pending.version }
+                if (index >= 0) {
+                    list.scrollToItem(index)
+                    liveAnchor = pending
+                    pendingPromptStart = false
+                    pendingRaw = null
+                }
+                return@LaunchedEffect
+            }
             // Restore the group location without automatically opening its prompt/replies.
             if (collapsePrompts && expanded.isEmpty() && groups[pending.message] !in expanded) {
                 val index = rows.indexOfFirst { it.kind == "preview" && it.message == groups[pending.message] }
@@ -231,6 +285,13 @@ fun ConversationReader(entry: LibraryEntry, store: LibraryStore, fontSize: Float
             if (previewIndex >= 0) {
                 list.scrollToItem(previewIndex)
                 liveAnchor = pending
+                pendingRaw = null
+                return@LaunchedEffect
+            }
+            val promptPreview = rows.indexOfFirst { it.kind == "promptPreview" && it.message == pending.message && it.version == pending.version }
+            if (promptPreview >= 0) {
+                list.scrollToItem(promptPreview)
+                liveAnchor = rows[promptPreview].anchor
                 pendingRaw = null
                 return@LaunchedEffect
             }
@@ -270,10 +331,10 @@ fun ConversationReader(entry: LibraryEntry, store: LibraryStore, fontSize: Float
             val index = list.firstVisibleItemIndex
             val key = currentRows.getOrNull(index)?.key
             val measuredKey = list.layoutInfo.visibleItemsInfo.firstOrNull { it.index == index }?.key
-            if (observedLayoutKey != currentLayoutKey || list.isScrollInProgress || currentPending != null || key == null || key != measuredKey) null
+            if (currentSearching || observedLayoutKey != currentLayoutKey || list.isScrollInProgress || currentPending != null || key == null || key != measuredKey) null
             else Triple(key, list.firstVisibleItemScrollOffset, currentLayoutKey)
         }
-            .filterNotNull().distinctUntilChanged().collect {
+            .filterNotNull().collect {
                 val anchor = captureViewport()
                 liveAnchor = anchor
                 if (!currentSearching) {
@@ -292,15 +353,18 @@ fun ConversationReader(entry: LibraryEntry, store: LibraryStore, fontSize: Float
             delay(180)
             val visibleVersions = currentRendered
             val normalizedQuery = normalizeReaderQuery(query)
+            val baseline = searchOrigin?.versions ?: selectedVersions
             val found = withContext(Dispatchers.Default) {
                 val result = mutableListOf<SearchMatch>()
-                conversation.messages.forEachIndexed { m, message -> message.versions.indices.forEach { v ->
+                conversation.messages.forEachIndexed { m, message ->
                     ensureActive()
+                    val v = baseline[m]
                     val visible = visibleVersions[m]?.takeIf { it.parts.firstOrNull()?.blocks?.firstOrNull()?.version == v }
                     cache.searchParts(m, v, visible).forEachIndexed { p, text ->
+                        if (message.versions[v].parts.getOrNull(p)?.thinking == true) return@forEachIndexed
                         text.ranges(normalizedQuery).forEach { result += SearchMatch(m, v, p, it.first, it.last + 1) }
                     }
-                } }
+                }
                 result
             }
             value = query to found
@@ -309,25 +373,41 @@ fun ConversationReader(entry: LibraryEntry, store: LibraryStore, fontSize: Float
     val currentSearchResult = searchResult?.takeIf { searching && it.first == query }
     val matches = currentSearchResult?.second.orEmpty()
     fun goHit(index: Int) {
-        if (matches.isEmpty()) return
-        hit = (index + matches.size) % matches.size
+        if (index !in matches.indices) return
+        hit = index
         val match = matches[hit]
         jump(ReadingAnchor(match.message, match.version, match.part, match.start))
     }
-    LaunchedEffect(matches) { hit = 0; if (searching && matches.isNotEmpty()) goHit(0) }
+    LaunchedEffect(matches) {
+        hit = 0
+        if (searching && matches.isNotEmpty()) {
+            val start = searchOrigin?.anchor
+            val nearest = start?.let { anchor ->
+                matches.indexOfFirst { it.message > anchor.message ||
+                    (it.message == anchor.message && (it.part > anchor.part ||
+                        (it.part == anchor.part && it.start >= anchor.character))) }
+            } ?: 0
+            goHit(if (nearest >= 0) nearest else matches.lastIndex)
+        }
+    }
     val activeMatch = if (searching) matches.getOrNull(hit) else null
     val matchesByPart = remember(matches, searching) {
         if (searching) matches.groupBy { Triple(it.message, it.version, it.part) } else emptyMap()
     }
     val outline = remember(rendered, versions) { buildList {
+        var prompt = 0
         conversation.messages.forEachIndexed { i, message ->
             val v = versions.getValue(i)
             val version = message.versions[v]
             when (version.role) {
-                "user" -> add(OutlineEntry(version.parts.joinToString(" ") { it.text }.trim().take(130),
-                    0, ReadingAnchor(i, v), true))
+                "user" -> {
+                    prompt++
+                    val excerpt = version.parts.joinToString(" ") { it.text }.trim().take(130)
+                    add(OutlineEntry(listOf("Prompt $prompt", excerpt).filter(String::isNotBlank).joinToString(" · "),
+                        0, ReadingAnchor(i, v), true))
+                }
                 "assistant" -> rendered[i]?.parts?.forEach { part ->
-                    if (!part.thinking) addAll(part.headings)
+                    if (!part.thinking) addAll(part.headings.filter { it.anchor.version == v })
                 }
             }
         }
@@ -339,12 +419,20 @@ fun ConversationReader(entry: LibraryEntry, store: LibraryStore, fontSize: Float
     val promptGroups = remember(groups, conversation, versions) {
         conversation.messages.indices.filter { conversation.messages[it].versions[versions.getValue(it)].role == "user" }.map { groups[it] }.distinct()
     }
-    val currentGroup = groups.getOrNull(position.message)
+    val currentGroup = pending?.takeIf { pendingPromptStart }?.message?.let(groups::getOrNull)
+        ?: requestedGroup?.takeIf { group ->
+            !list.canScrollForward && list.layoutInfo.visibleItemsInfo.any { rows.getOrNull(it.index)?.message == group }
+        }
+        ?: groups.getOrNull(position.message)
     val promptNumber = promptGroups.indexOf(currentGroup).takeIf { it >= 0 }?.plus(1)
     val readingWidth = with(density) {
         (fontSize.sp.toDp() * if (style.font == "Monospaced") 44f else 39f).coerceIn(540.dp, 880.dp)
     }
     val readingColumn = Modifier.widthIn(max = readingWidth).fillMaxWidth()
+    val controlsColumn = Modifier.widthIn(max = readingWidth + 16.dp).fillMaxWidth().padding(horizontal = 12.dp)
+    val availableWidth = with(density) { viewportWidth.toDp() }
+    val controlsOverhang = (minOf(availableWidth, readingWidth + 16.dp) - minOf(availableWidth, readingWidth)) / 2
+    val upButtonEndPadding = 12.dp - controlsOverhang
     val currentFontSize by rememberUpdatedState(fontSize)
     val currentFontSizeChange by rememberUpdatedState(onFontSizeChange)
     val pinchModifier = Modifier.pointerInput(entry.id) {
@@ -377,21 +465,23 @@ fun ConversationReader(entry: LibraryEntry, store: LibraryStore, fontSize: Float
         }
     }
     Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
-        ReaderToolbar(searching, query, { query = it }, { searching = true }, { leaveSearch() }, onPreferences, onBack = { back() }, extraActions = {
+        ReaderToolbar(searching, query, { query = it }, { startSearch() }, { leaveSearch() }, onPreferences, onBack = { back() },
+            backActionLabel = if (collapsePrompts && expanded.isNotEmpty()) "Back to prompts" else "Back to library", extraActions = {
             IconButton(onClick = { contentsAnchor = currentPending ?: captureViewport() }) { Icon(painterResource(R.drawable.ic_contents), "Contents") }
             BookmarkButton(bookmarked, { bookmarked = !bookmarked; store.reading.setBookmarked(entry.id, bookmarked) })
         })
-        if (searching && query.isNotBlank()) SearchResultsBar(hit.coerceAtMost((matches.size - 1).coerceAtLeast(0)),
-            matches.size, currentSearchResult != null, { goHit(hit - 1) }, { goHit(hit + 1) })
+        if (searching && query.isNotBlank()) {
+            SearchResultsBar(hit.coerceAtMost((matches.size - 1).coerceAtLeast(0)),
+                matches.size, currentSearchResult != null, { goHit(hit - 1) }, { goHit(hit + 1) })
+        }
         Surface(
-            modifier = Modifier.widthIn(max = readingWidth).fillMaxWidth()
-                .padding(horizontal = style.margin.dp, vertical = 4.dp),
+            modifier = controlsColumn.padding(vertical = 4.dp),
             color = MaterialTheme.colorScheme.surfaceContainer,
             shape = ReaderCardShape
         ) {
             Column(Modifier.fillMaxWidth().clickable(onClickLabel = "Open conversation info") { info = true }
                 .padding(horizontal = 12.dp, vertical = 8.dp)) {
-                Text(conversation.title, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleLarge, color = readerLinkColor())
+                Text(conversation.title, maxLines = 2, overflow = TextOverflow.Ellipsis, style = Typography().titleLarge, color = readerLinkColor())
                 val promptOpen = !collapsePrompts || currentGroup in expanded
                 if (promptOpen && promptNumber != null) {
                     Text("Prompt $promptNumber of ${promptGroups.size}", style = MaterialTheme.typography.labelSmall,
@@ -417,6 +507,19 @@ fun ConversationReader(entry: LibraryEntry, store: LibraryStore, fontSize: Float
                 itemsIndexed(rows, key = { _, row -> row.key }, contentType = { _, row -> if (row.key.startsWith("preview:")) "promptGroup" else row.kind }) { index, row ->
                     val message = conversation.messages[row.message]
                     val version = message.versions[row.version]
+                    val collapseGroup: (() -> Unit)? = if (collapsePrompts && version.role == "user" && groups[row.message] in expanded) {
+                        {
+                            val group = groups[row.message]
+                            saveResumePosition(captureViewport())
+                            highlightedGroup = group
+                            expanded = expanded - group
+                            pendingRaw = null
+                            scope.launch {
+                                val position = snapshotFlow { currentRows.indexOfFirst { it.kind == "preview" && it.message == group } }.first { it >= 0 }
+                                list.scrollToItem(position)
+                            }
+                        }
+                    } else null
                     if (collapsePrompts && row.message == groups[row.message] && row.kind == "preview") {
                         val highlighted = row.message == highlightedGroup
                         Card(shape = ReaderCardShape, onClick = {
@@ -437,9 +540,7 @@ fun ConversationReader(entry: LibraryEntry, store: LibraryStore, fontSize: Float
                             Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(horizontal = 14.dp, vertical = 8.dp),
                                 verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                        Text(version.parts.joinToString("\n") { it.text }.ifBlank { "Empty prompt" },
-                                            maxLines = 2, overflow = TextOverflow.Ellipsis,
-                                            fontFamily = readerFontFamily(style.font), fontStyle = androidx.compose.ui.text.font.FontStyle.Italic, style = MaterialTheme.typography.bodySmall)
+                                        PromptPreviewText(version, style, fontSize)
                                         replyPreviews[row.message]?.let { (words, headings) ->
                                             Row(Modifier.fillMaxWidth().padding(top = 4.dp),
                                                 horizontalArrangement = Arrangement.End,
@@ -462,7 +563,7 @@ fun ConversationReader(entry: LibraryEntry, store: LibraryStore, fontSize: Float
                                             }
                                         }
                                     }
-                                Icon(painterResource(R.drawable.ic_chevron), null, Modifier.size(22.dp), tint = MaterialTheme.colorScheme.primary)
+                                ExpansionChevron(false, Modifier.size(22.dp), tint = MaterialTheme.colorScheme.primary)
                             }
                         }
                     }
@@ -479,20 +580,43 @@ fun ConversationReader(entry: LibraryEntry, store: LibraryStore, fontSize: Float
                                     )
                                 } else Spacer(Modifier.weight(1f))
                                 if (message.versions.size > 1) {
-                                    TextButton(shape = androidx.compose.foundation.shape.RoundedCornerShape(8.dp), enabled = row.version > 0, modifier = Modifier.semantics { contentDescription = "Previous message version" }, onClick = { selectedVersions = selectedVersions.toMutableList().apply { set(row.message, row.version - 1) }; store.preferences.edit().putInt("version_${entry.id}_${row.message}", row.version - 1).apply() }) { Text("‹") }
+                                    NavigationArrowButton(false, "Previous message version", row.version > 0, { selectedVersions = selectedVersions.toMutableList().apply { set(row.message, row.version - 1) }; store.preferences.edit().putInt("version_${entry.id}_${row.message}", row.version - 1).apply() })
                                     Text("${row.version + 1}/${message.versions.size}", Modifier.semantics { contentDescription = "Version ${row.version + 1} of ${message.versions.size}" }, style = MaterialTheme.typography.labelSmall)
-                                    TextButton(shape = androidx.compose.foundation.shape.RoundedCornerShape(8.dp), enabled = row.version < message.versions.lastIndex, modifier = Modifier.semantics { contentDescription = "Next message version" }, onClick = { selectedVersions = selectedVersions.toMutableList().apply { set(row.message, row.version + 1) }; store.preferences.edit().putInt("version_${entry.id}_${row.message}", row.version + 1).apply() }) { Text("›") }
+                                    NavigationArrowButton(true, "Next message version", row.version < message.versions.lastIndex, { selectedVersions = selectedVersions.toMutableList().apply { set(row.message, row.version + 1) }; store.preferences.edit().putInt("version_${entry.id}_${row.message}", row.version + 1).apply() })
                                 }
                             }
                         }
                         "thinking" -> Unit
-                        "thinkingEnd" -> TextButton(shape = androidx.compose.foundation.shape.RoundedCornerShape(8.dp), onClick = {
+                        "thinkingEnd" -> TextButton(shape = androidx.compose.foundation.shape.RoundedCornerShape(8.dp),
+                            modifier = Modifier.semantics { contentDescription = "Close thinking section" }, onClick = {
                             expandedThinking = expandedThinking - "${row.message}:${row.version}:${row.part}"
                             pendingRaw = null
                             val owner = groups[row.message]
                             pendingFooter = if (conversation.messages[owner].versions[versions.getValue(owner)].role == "user") owner else row.message
-                        }) { Text("↑ Collapse thinking", style = MaterialTheme.typography.labelSmall) }
-                        "text", "promptPreview" -> row.block?.let { block ->
+                        }) { ExpansionLabel("Collapse thinking", true, MaterialTheme.typography.labelSmall) }
+                        "promptPreview" -> {
+                            val promptKey = "${row.message}:${row.version}"
+                            Surface(
+                                modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp).then(
+                                    if (collapseGroup != null) Modifier.clickable(onClickLabel = "Collapse prompt and replies", onClick = collapseGroup)
+                                    else Modifier
+                                ),
+                                shape = ReaderCardShape,
+                                color = MaterialTheme.colorScheme.primaryContainer,
+                                contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                            ) {
+                                Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(horizontal = 14.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    PromptPreviewText(version, style, fontSize, Modifier.weight(1f)) { layout ->
+                                        longPrompts = if (layout.hasVisualOverflow) longPrompts + promptKey else longPrompts - promptKey
+                                    }
+                                    if (collapseGroup != null) {
+                                        ExpansionChevron(true, Modifier.size(22.dp), tint = MaterialTheme.colorScheme.primary)
+                                    } else Spacer(Modifier.width(22.dp))
+                                }
+                            }
+                        }
+                        "text" -> row.block?.let { block ->
                             val partMatches = matchesByPart[Triple(block.message, block.version, block.part)].orEmpty()
                             val target = pending?.takeIf { anchor ->
                                 row.key == targetRow && anchor.message == block.message && anchor.version == block.version
@@ -501,12 +625,8 @@ fun ConversationReader(entry: LibraryEntry, store: LibraryStore, fontSize: Float
                             val joinsPrevious = joinsReaderBlocks(rows.getOrNull(index - 1)?.block, block)
                             val joinsNext = joinsReaderBlocks(block, rows.getOrNull(index + 1)?.block)
                             ReadingTextBlock(block, displayRenderer, fontSize, style, partMatches, activeMatch, prompt,
-                                joinsPrevious = joinsPrevious, joinsNext = joinsNext, highlighted = row.message == highlightedGroup, preview = row.kind == "promptPreview", target = target, onCollapse = if (collapsePrompts && version.role == "user" && groups[row.message] in expanded) {
-                                { val group = groups[row.message]; saveResumePosition(captureViewport()); highlightedGroup = group; expanded = expanded - group; pendingRaw = null; scope.launch { snapshotFlow { currentRows.indexOfFirst { it.kind == "preview" && it.message == group } }.first { it >= 0 }.let { list.scrollToItem(it) } } }
-                            } else null, onOverflow = { overflow ->
-                                val key = "${row.message}:${row.version}"
-                                longPrompts = if (overflow) longPrompts + key else longPrompts - key
-                            }, onView = { view, anchor ->
+                                joinsPrevious = joinsPrevious, joinsNext = joinsNext, highlighted = row.message == highlightedGroup,
+                                target = target, onCollapse = collapseGroup, onView = { view, anchor ->
                                 views[block.key] = WeakReference(view)
                                 if (anchor != null && currentPending == anchor && currentLayoutKey == layoutKey) {
                                     val layout = view.layout
@@ -570,9 +690,8 @@ fun ConversationReader(entry: LibraryEntry, store: LibraryStore, fontSize: Float
                                         contentDescription = if (open) "Collapse prompt" else "Expand prompt"
                                         stateDescription = if (open) "Expanded" else "Collapsed"
                                     }) {
-                                        Text(if (promptKey in expandedPrompts) "▾" else "▸", fontSize = 22.sp)
-                                        Spacer(Modifier.width(6.dp))
-                                        Text(if (promptKey in expandedPrompts) "Collapse prompt" else "Expand prompt", style = MaterialTheme.typography.labelSmall)
+                                        val open = promptKey in expandedPrompts
+                                        ExpansionLabel(if (open) "Collapse prompt" else "Expand prompt", open, MaterialTheme.typography.labelSmall)
                                     }
                                     Spacer(Modifier.weight(1f))
                                     copyAction()
@@ -587,9 +706,7 @@ fun ConversationReader(entry: LibraryEntry, store: LibraryStore, fontSize: Float
                                             contentDescription = if (open) "Hide thinking" else "Show thinking"
                                             stateDescription = if (open) "Expanded" else "Collapsed"
                                         }) {
-                                            Text(if (open) "▾" else "▸", fontSize = 22.sp)
-                                            Spacer(Modifier.width(6.dp))
-                                            Text(if (open) "Collapse thinking" else "Expand thinking", maxLines = 1, style = MaterialTheme.typography.labelSmall)
+                                            ExpansionLabel(if (open) "Collapse thinking" else "Expand thinking", open, MaterialTheme.typography.labelSmall)
                                         }
                                 }
                             }
@@ -610,22 +727,34 @@ fun ConversationReader(entry: LibraryEntry, store: LibraryStore, fontSize: Float
                     }
                 }
             }
-            if (!searching && currentGroup != null && (!collapsePrompts || currentGroup in expanded) &&
-                conversation.messages.getOrNull(currentGroup)?.versions?.getOrNull(versions[currentGroup] ?: 0)?.role == "user") {
+            if (!searching && currentGroup in promptGroups && (!collapsePrompts || currentGroup in expanded) &&
+                list.layoutInfo.visibleItemsInfo.none { item ->
+                    rows.getOrNull(item.index)?.let { it.message == currentGroup && it.kind == "header" && item.offset >= 0 } == true
+                }) {
                 SmallFloatingActionButton(onClick = {
-                    val group = groups.getOrNull(captureViewport().message) ?: return@SmallFloatingActionButton
-                    val index = rows.indexOfFirst { it.message == group && it.kind == "header" }
-                    if (index >= 0) { pendingRaw = null; scope.launch { list.animateScrollToItem(index) } }
-                }, modifier = Modifier.align(Alignment.BottomEnd).padding(end = 20.dp, bottom = 16.dp)) {
+                    currentGroup?.let { jump(ReadingAnchor(it, versions.getValue(it)), promptStart = true) }
+                }, modifier = Modifier.align(Alignment.BottomEnd).padding(end = upButtonEndPadding, bottom = 16.dp)) {
                     Icon(painterResource(R.drawable.ic_up), contentDescription = "Go to start of current prompt")
                 }
             }
         }
-        ReaderBlockNavigation(list, rows, rendered, conversation, versions, !searching && (!collapsePrompts || expanded.isNotEmpty()), { anchor -> jump(anchor) }, { progress -> if (!searching && (!collapsePrompts || expanded.isNotEmpty())) store.preferences.edit().putInt("readingProgress_${entry.id}", progress).apply() })
+        val readingMode = !searching && (!collapsePrompts || currentGroup in expanded)
+        val progress by remember(list, rows, progressOffsets, readingMode) { derivedStateOf {
+            val (offsets, total) = progressOffsets
+            if (readingMode && pendingRaw == null) readingPercentage(list, rows, offsets, total, conversation.messages.size) else savedProgress
+        } }
+        if (readingMode) ReaderBlockNavigation(progress, promptGroups, currentGroup, controlsColumn,
+            onSeek = { percent ->
+                readingAnchorAtPercentage(percent, rendered, versions, conversation.messages.size)?.let { jump(it) }
+            }, onNavigate = { forward ->
+                val from = (if (pendingPromptStart) ReadingAnchor.parse(pendingRaw)?.message else null) ?: currentGroup ?: -1
+                val target = if (forward) promptGroups.firstOrNull { it > from } else promptGroups.lastOrNull { it < from }
+                target?.let { jump(ReadingAnchor(it, versions.getValue(it)), promptStart = true) }
+            })
 
     }
     if (info) ConversationInfoDialog(entry, versions) { info = false }
-    contentsAnchor?.let { anchor -> ReaderContents(outline, anchor, { contentsAnchor = null }, ::jump) }
+    contentsAnchor?.let { anchor -> ReaderContents(outline, anchor, { contentsAnchor = null }) { item -> jump(item.anchor, promptStart = item.prompt) } }
     notice?.let { AlertDialog(onDismissRequest = { notice = null }, text = { Text(it) }, confirmButton = { TextButton(shape = androidx.compose.foundation.shape.RoundedCornerShape(8.dp), onClick = { notice = null }) { Text("OK") } }) }
 }
 
@@ -637,7 +766,16 @@ private fun joinsReaderBlocks(previous: ReadingBlock?, next: ReadingBlock?): Boo
 private fun readerBlockTopPadding(continues: Boolean) = if (continues) 0.dp else ReaderTextTopPadding
 
 @Composable
-private fun ReadingTextBlock(block: ReadingBlock, renderer: Markwon, fontSize: Float, style: ReaderStyle, matches: List<SearchMatch>, active: SearchMatch?, prompt: Boolean, joinsPrevious: Boolean, joinsNext: Boolean, highlighted: Boolean, preview: Boolean = false, target: ReadingAnchor?, onCollapse: (() -> Unit)? = null, onOverflow: (Boolean) -> Unit = {}, onView: (TextView, ReadingAnchor?) -> Unit) {
+private fun PromptPreviewText(version: MessageVersion, style: ReaderStyle, fontSize: Float, modifier: Modifier = Modifier,
+    onTextLayout: (androidx.compose.ui.text.TextLayoutResult) -> Unit = {}) {
+    val text = remember(version) { version.parts.joinToString("\n") { it.text }.ifBlank { "Empty prompt" } }
+    Text(text, modifier, maxLines = 2, overflow = TextOverflow.Ellipsis, onTextLayout = onTextLayout,
+        fontFamily = readerFontFamily(style.font), fontStyle = androidx.compose.ui.text.font.FontStyle.Italic,
+        style = readerPreviewTypography(fontSize))
+}
+
+@Composable
+private fun ReadingTextBlock(block: ReadingBlock, renderer: Markwon, fontSize: Float, style: ReaderStyle, matches: List<SearchMatch>, active: SearchMatch?, prompt: Boolean, joinsPrevious: Boolean, joinsNext: Boolean, highlighted: Boolean, target: ReadingAnchor?, onCollapse: (() -> Unit)? = null, onView: (TextView, ReadingAnchor?) -> Unit) {
     val color = (if (prompt) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface).toArgb()
     val link = readerLinkColor().toArgb()
     val paragraphGap = with(LocalDensity.current) { 8.dp.roundToPx() }
@@ -653,7 +791,6 @@ private fun ReadingTextBlock(block: ReadingBlock, renderer: Markwon, fontSize: F
         }
     } }
     val callback by rememberUpdatedState(onView)
-    val overflowCallback by rememberUpdatedState(onOverflow)
     val cardColor = when {
         prompt && highlighted -> androidx.compose.ui.graphics.lerp(
             MaterialTheme.colorScheme.primaryContainer, androidx.compose.ui.graphics.Color.White, .18f
@@ -688,13 +825,7 @@ private fun ReadingTextBlock(block: ReadingBlock, renderer: Markwon, fontSize: F
                 else -> fontSize
             }
             applyReaderTypography(view, textSize, style, italic = prompt || block.thinking)
-            view.maxLines = if (preview) 2 else Int.MAX_VALUE
-            view.ellipsize = if (preview) android.text.TextUtils.TruncateAt.END else null
             view.doOnLayout {
-                if (preview) {
-                    val layout = view.layout
-                    overflowCallback(layout != null && (layout.lineCount > 2 || (layout.lineCount > 0 && layout.getEllipsisCount(layout.lineCount - 1) > 0)))
-                }
                 if (view.isAttachedToWindow) callback(view, target)
             }
         }, modifier = Modifier.fillMaxWidth().padding(start = 10.dp, end = 10.dp, top = readerBlockTopPadding(joinsPrevious), bottom = if (joinsNext) 0.dp else 8.dp))
@@ -704,58 +835,23 @@ private fun ReadingTextBlock(block: ReadingBlock, renderer: Markwon, fontSize: F
 private class BlockTextView(context: android.content.Context) : TextView(context)
 
 @Composable
-private fun ReaderBlockNavigation(list: androidx.compose.foundation.lazy.LazyListState, rows: List<ReaderRow>, rendered: Map<Int, RenderedVersion>, conversation: Conversation, versions: Map<Int, Int>, navigationEnabled: Boolean, jump: (ReadingAnchor) -> Unit, onProgress: (Int) -> Unit) {
-    val promptTopTolerance = with(LocalDensity.current) { 8.dp.roundToPx() }
-    val prompts = remember(conversation, versions) {
-        conversation.messages.indices.filter { conversation.messages[it].versions[versions.getValue(it)].role == "user" }
-    }
-    val target by remember(list, rows, prompts, promptTopTolerance) { derivedStateOf {
-        val row = rows.getOrNull(list.firstVisibleItemIndex)
-        val current = row?.message ?: 0
-        val atPromptStart = row?.kind == "header" || row?.kind == "promptPreview" || (row?.block?.start == 0 && list.firstVisibleItemScrollOffset <= promptTopTolerance)
-        prompts.lastOrNull { it < current || (it == current && !atPromptStart) } to prompts.firstOrNull { it > current }
-    } }
-    Surface(
-        color = MaterialTheme.colorScheme.surfaceContainer,
-        shape = RoundedCornerShape(topStart = ReaderCornerRadius, topEnd = ReaderCornerRadius)
-    ) {
-        BoxWithConstraints(Modifier.fillMaxWidth()) {
-            val labelSize = MaterialTheme.typography.labelMedium.fontSize
-            val useText = with(LocalDensity.current) { maxWidth >= 270.dp * (labelSize.toDp() / 12.dp) }
-            Row(
-                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                if (navigationEnabled) {
-                    PromptNavigationButton(previous = true, expandedLabel = useText, enabled = target.first != null, modifier = Modifier.weight(1f)) {
-                        target.first?.let { jump(ReadingAnchor(it, versions.getValue(it))) }
+private fun ReaderBlockNavigation(progress: Int, prompts: List<Int>, currentGroup: Int?, controlsColumn: Modifier, onSeek: (Int) -> Unit, onNavigate: (Boolean) -> Unit) {
+    val current = currentGroup ?: -1
+    val previous = prompts.lastOrNull { it < current }
+    val next = prompts.firstOrNull { it > current }
+    BottomNavigationSurface {
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            Box(controlsColumn.fillMaxHeight()) {
+                Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    NavigationArrowButton(false, "Previous prompt", previous != null) {
+                        onNavigate(false)
                     }
-                    ReadingProgress(list, rows, rendered, conversation.messages.size, ReaderCardShape, Modifier.weight(.65f), onProgress)
-                    PromptNavigationButton(previous = false, expandedLabel = useText, enabled = target.second != null, modifier = Modifier.weight(1f)) {
-                        target.second?.let { jump(ReadingAnchor(it, versions.getValue(it))) }
+                    ReadingProgress(progress, onSeek, Modifier.weight(1f))
+                    NavigationArrowButton(true, "Next prompt", next != null) {
+                        onNavigate(true)
                     }
-                } else {
-                    Spacer(Modifier.weight(1f))
-                    ReadingProgress(list, rows, rendered, conversation.messages.size, ReaderCardShape, Modifier.weight(.65f), onProgress)
-                    Spacer(Modifier.weight(1f))
                 }
             }
         }
-    }
-}
-
-@Composable
-private fun PromptNavigationButton(previous: Boolean, expandedLabel: Boolean, enabled: Boolean, modifier: Modifier, onClick: () -> Unit) {
-    val label = if (previous) "Previous prompt" else "Next prompt"
-    FilledTonalButton(
-        onClick = onClick,
-        enabled = enabled,
-        modifier = modifier.heightIn(min = 48.dp).semantics { contentDescription = label },
-        shape = ReaderCardShape,
-        contentPadding = PaddingValues(horizontal = 4.dp)
-    ) {
-        if (expandedLabel) Text(if (previous) "↑ Previous" else "Next ↓", maxLines = 1, style = MaterialTheme.typography.labelMedium)
-        else Icon(painterResource(if (previous) R.drawable.ic_up else R.drawable.ic_down), null, Modifier.size(24.dp))
     }
 }

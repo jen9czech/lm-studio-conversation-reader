@@ -51,10 +51,11 @@ internal fun ModelSourceButton(model: String, modifier: Modifier = Modifier, sho
     val context = LocalContext.current
     var error by remember(model) { mutableStateOf(false) }
     Column(modifier) {
-        TextButton(shape = androidx.compose.foundation.shape.RoundedCornerShape(8.dp), contentPadding = if (showModelName) PaddingValues(horizontal = 8.dp, vertical = 8.dp) else androidx.compose.material3.ButtonDefaults.TextButtonContentPadding, onClick = {
+        TextButton(shape = androidx.compose.foundation.shape.RoundedCornerShape(8.dp), contentPadding = if (showModelName) PaddingValues(end = 8.dp, top = 8.dp, bottom = 8.dp) else androidx.compose.material3.ButtonDefaults.TextButtonContentPadding, onClick = {
             error = runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(source.url))) }.isFailure
         }) {
             Text(if (showModelName) "$model ↗" else if (source.direct) "Open on Hugging Face ↗" else "Find on Hugging Face ↗",
+                modifier = if (showModelName) Modifier.fillMaxWidth() else Modifier,
                 style = if (showModelName) MaterialTheme.typography.titleMedium else MaterialTheme.typography.labelLarge)
         }
         if (error) Text("No browser could open this link.", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
@@ -75,7 +76,7 @@ internal fun ConversationModelAction(model: String) {
     Column {
         Text(
             text = "$model ↗",
-            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).combinedClickable(
+            modifier = Modifier.fillMaxWidth().combinedClickable(
                 role = Role.Button,
                 onClickLabel = "Search Hugging Face",
                 onLongClickLabel = "Copy model name",
@@ -85,9 +86,9 @@ internal fun ConversationModelAction(model: String) {
                         context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(searchUrl)))
                     }.isFailure
                 }
-            ).padding(vertical = 12.dp),
+            ).padding(vertical = 4.dp),
             color = readerLinkColor(),
-            style = MaterialTheme.typography.bodyLarge
+            style = MaterialTheme.typography.labelMedium
         )
         Text("Tap to search Hugging Face · Long press to copy",
             style = MaterialTheme.typography.bodySmall,

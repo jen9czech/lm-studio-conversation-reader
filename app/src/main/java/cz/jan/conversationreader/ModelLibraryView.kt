@@ -34,13 +34,19 @@ internal fun modelGroups(items: List<ModelConversation>, query: String, selected
 }
 
 @Composable
-internal fun ColumnScope.ModelLibraryView(header: @Composable () -> Unit, items: List<ModelConversation>, query: String, searching: Boolean, onClearSearch: () -> Unit, bookmarked: Set<String>, sortField: String, descending: Boolean, onSort: (String, Boolean) -> Unit, groupField: String, groupDescending: Boolean, onGroupSort: (String, Boolean) -> Unit, active: Boolean, selectedModel: String?, onSelectModel: (String?) -> Unit, groupList: androidx.compose.foundation.lazy.LazyListState, conversationList: androidx.compose.foundation.lazy.LazyListState, onOpen: (String) -> Unit, onBookmark: (String) -> Unit) {
-    val groups = remember(items, query, selectedModel, sortField, descending, groupDescending, groupField) { modelGroups(items, query, selectedModel, sortField, descending, groupDescending, groupField) }
+internal fun ColumnScope.ModelLibraryView(header: @Composable () -> Unit, items: List<ModelConversation>, query: String, searching: Boolean, onClearSearch: () -> Unit, bookmarked: Set<String>, sortField: String, descending: Boolean, onSort: (String, Boolean) -> Unit, groupField: String, groupDescending: Boolean, onGroupSort: (String, Boolean) -> Unit, active: Boolean, selectedModel: String?, onSelectModel: (String?) -> Unit, groupList: androidx.compose.foundation.lazy.LazyListState, conversationList: androidx.compose.foundation.lazy.LazyListState, branchRoots: Map<String, String>, expandedBranches: Collection<String>, onToggleBranches: (String) -> Unit, refreshing: Boolean, onRefresh: (() -> Unit)?, onOpen: (String) -> Unit, onBookmark: (String) -> Unit) {
+    val modelQuery = if (selectedModel == null) query else ""
+    val groups = remember(items, modelQuery, selectedModel, sortField, descending, groupDescending, groupField) {
+        modelGroups(items, modelQuery, selectedModel, sortField, descending, groupDescending, groupField)
+    }
     val list = if (selectedModel == null) groupList else conversationList
     val conversations = groups.entries.firstOrNull { it.key.equals(selectedModel, ignoreCase = true) }?.value.orEmpty()
-    val total = if (selectedModel == null) groups.size else conversations.size
+    val rows = libraryBranchRows(conversations, ModelConversation::id, branchRoots, expandedBranches, query.isNotBlank()) {
+        matchesLibraryName(it.title, query)
+    }
+    val total = if (selectedModel == null) groups.size else rows.size
     androidx.activity.compose.BackHandler(active && selectedModel != null && !searching) { onSelectModel(null) }
-    PinnedLibraryPane(Modifier.weight(1f), controls = {
+    PinnedLibraryPane(Modifier.weight(1f), refreshing = refreshing, onRefresh = onRefresh, controls = {
                 header()
                 if (selectedModel == null) {
                     val summary = if (searching) null else "${groups.size} ${if (groups.size == 1) "model" else "models"}"
@@ -62,11 +68,13 @@ internal fun ColumnScope.ModelLibraryView(header: @Composable () -> Unit, items:
             }
             if (selectedModel == null) items(groups.keys.toList(), key = { "model:$it" }) { model ->
                 LibraryGroupRow(model, groups.getValue(model).size, model = true, onClick = { onSelectModel(model) })
-            } else items(conversations, key = { it.id }) { item ->
+            } else items(rows, key = { it.item.id }) { (item, nested, branchCount, expanded) ->
                 LibraryConversationCard(item.title, item.words, item.modified.takeIf { it > 0 },
-                    item.id in bookmarked, onOpen = { onOpen(item.reference) }, onBookmark = { onBookmark(item.id) }, prompts = item.prompts)
+                    item.id in bookmarked, onOpen = { onOpen(item.reference) }, onBookmark = { onBookmark(item.id) }, prompts = item.prompts,
+                    modifier = if (nested) Modifier.padding(start = 16.dp) else Modifier,
+                    actions = { if (branchCount > 0) LibraryBranchAction(branchCount, expanded) { onToggleBranches(item.id) } })
             }
         }
-        LazyScrollSlider(list, listOf(selectedModel, groups.keys.toList(), conversations.map { it.id }))
+        LazyScrollSlider(list, listOf(selectedModel, groups.keys.toList(), rows.map { it.item.id }))
     }
 }

@@ -138,11 +138,7 @@ fun readerRows(conversation: Conversation, versions: Map<Int, Int>, rendered: Ma
             add(ReaderRow(headerKey, index, version, "header"))
             val promptPreview = message.versions[version].role == "user" && "$index:$version" !in expandedPrompts
             if (promptPreview) {
-                rendered[index]?.let { value ->
-                    val text = SpannableStringBuilder(value.parts.joinToString("\n\n") { it.text })
-                    val block = ReadingBlock(index, version, 0, 0, text.length, text)
-                    add(ReaderRow("promptPreview:$index:$version", index, version, "promptPreview", block))
-                }
+                add(ReaderRow("promptPreview:$index:$version", index, version, "promptPreview"))
             }
             if (!promptPreview) rendered[index]?.parts?.forEachIndexed { p, part ->
                 if (part.blocks.firstOrNull()?.version == version) {
@@ -159,5 +155,7 @@ fun readerRows(conversation: Conversation, versions: Map<Int, Int>, rendered: Ma
 
 fun rowForAnchor(rows: List<ReaderRow>, anchor: ReadingAnchor): Int {
     val exact = rows.indexOfFirst { row -> row.block?.let { it.message == anchor.message && it.version == anchor.version && it.part == anchor.part && anchor.character >= it.start && (anchor.character < it.end || it.start == it.end) } == true }
-    return if (exact >= 0) exact else rows.indexOfFirst { it.message == anchor.message }.coerceAtLeast(0)
+    if (exact >= 0) return exact
+    val preview = rows.indexOfFirst { it.kind == "promptPreview" && it.message == anchor.message && it.version == anchor.version }
+    return if (preview >= 0) preview else rows.indexOfFirst { it.message == anchor.message }.coerceAtLeast(0)
 }

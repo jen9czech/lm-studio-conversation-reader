@@ -18,27 +18,36 @@ import androidx.compose.ui.unit.dp
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun ReaderContents(outline: List<OutlineEntry>, anchor: ReadingAnchor, onClose: () -> Unit, onJump: (ReadingAnchor) -> Unit) {
+internal fun ReaderContents(outline: List<OutlineEntry>, anchor: ReadingAnchor, onClose: () -> Unit, onJump: (OutlineEntry) -> Unit) {
     val current = currentOutlineIndex(outline, anchor)
     val state = rememberLazyListState(initialFirstVisibleItemIndex = current.coerceAtLeast(0))
-    LaunchedEffect(current) { if (current >= 0) state.scrollToItem(current) }
+    var positioned by remember { mutableStateOf(current >= 0) }
+    LaunchedEffect(current) {
+        if (!positioned && current >= 0) {
+            state.scrollToItem(current)
+            positioned = true
+        }
+    }
 
     ModalBottomSheet(onDismissRequest = onClose, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Text("Contents", Modifier.padding(horizontal = 20.dp, vertical = 8.dp).semantics { heading() },
-            style = MaterialTheme.typography.titleLarge)
+            style = Typography().titleLarge)
         LazyColumn(
             modifier = Modifier.fillMaxWidth().heightIn(max = 520.dp),
             state = state,
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 16.dp)
         ) {
             if (outline.isEmpty()) item { Text("No prompts or headings in this conversation.") }
-            itemsIndexed(outline) { index, item ->
+            itemsIndexed(outline, key = { _, item ->
+                val target = item.anchor
+                "${item.prompt}:${target.message}:${target.version}:${target.part}:${target.character}"
+            }) { index, item ->
                 val active = index == current
                 val indent = if (item.prompt) 0.dp else (16 + (item.level - 1).coerceIn(0, 3) * 8).dp
                 Surface(
                     color = if (active) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
                     shape = MaterialTheme.shapes.medium,
-                    modifier = Modifier.fillMaxWidth().clickable { onJump(item.anchor) }
+                    modifier = Modifier.fillMaxWidth().clickable { onJump(item) }
                         .semantics { selected = active }
                 ) {
                     Box(Modifier.heightIn(min = 48.dp).padding(start = 12.dp + indent, end = 12.dp),

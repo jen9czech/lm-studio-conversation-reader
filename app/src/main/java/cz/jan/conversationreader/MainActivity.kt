@@ -27,11 +27,15 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.text.DateFormat
 import java.util.Date
+
+private const val linkedConversationUnavailableMessage = "Conversation unavailable. Choose a folder that contains the original file."
 
 class MainActivity : ComponentActivity() {
     @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
@@ -63,6 +67,7 @@ fun ReaderApp() {
     var activeEntry by remember { mutableStateOf<LibraryEntry?>(null) }
     var activeReference by rememberSaveable { mutableStateOf<String?>(null) }
     var libraryRevision by remember { mutableIntStateOf(0) }
+    var linkedRefreshRequest by remember { mutableIntStateOf(0) }
     var readerStyle by remember { mutableStateOf(store.reading.style()) }
     var libraryQuery by rememberSaveable { mutableStateOf("") }
     var busy by remember { mutableStateOf(true) }
@@ -84,12 +89,27 @@ fun ReaderApp() {
     LaunchedEffect(activeReference) {
         if (activeReference != null && activeEntry == null) {
             busy = true
-            try { activeEntry = withContext(Dispatchers.IO) { store.openReference(activeReference!!) } }
-            catch (e: Exception) { activeReference = null; notice = "Cannot restore conversation: ${e.message}" }
+            try {
+                val opened = withContext(Dispatchers.IO) { store.openReference(activeReference!!) }
+                activeEntry = opened
+                activeReference = store.reference(opened)
+            } catch (e: LinkedConversationUnavailable) {
+                activeReference = null
+                notice = linkedConversationUnavailableMessage
+            } catch (e: Exception) { activeReference = null; notice = "Cannot restore conversation: ${e.message}" }
             finally { busy = false }
         }
     }
-    LaunchedEffect(notice) { notice?.let { snackbars.showSnackbar(it); notice = null } }
+    LaunchedEffect(notice) {
+        notice?.let { message ->
+            val action = "Choose folder".takeIf { message == linkedConversationUnavailableMessage }
+            if (snackbars.showSnackbar(message, actionLabel = action, withDismissAction = action != null,
+                    duration = if (action == null) SnackbarDuration.Short else SnackbarDuration.Long) == SnackbarResult.ActionPerformed) {
+                folderRequest++
+            }
+            notice = null
+        }
+    }
     val importer = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         if (uris.isNotEmpty()) scope.launch {
             busy = true
@@ -110,20 +130,14 @@ fun ReaderApp() {
     var backRequest by remember { mutableIntStateOf(0) }
     BackHandler(active != null) { backRequest++ }
     BackHandler(active == null && librarySearch) { librarySearch = false }
-    val interfaceScale = fontSize / 17f
-    val typography = remember(interfaceScale) { readerInterfaceTypography(interfaceScale) }
-    MaterialTheme(colorScheme = if (theme == "Dark" || (theme == "System" && isSystemInDarkTheme())) Night else Day, typography = typography) {
+    MaterialTheme(colorScheme = if (theme == "Dark" || (theme == "System" && isSystemInDarkTheme())) Night else Day) {
         if (showWhatsNew) AlertDialog(onDismissRequest = { showWhatsNew = false; store.preferences.edit().putInt("lastSeenVersionCode", BuildConfig.VERSION_CODE).apply() },
             title = { Text("What’s new in ${BuildConfig.VERSION_NAME}") },
             text = { Column {
                 Text(
-                    "• Pinch while reading to change text size.\n" +
-                    "• More compact Settings with font previews.\n" +
-                    "• The percentage tile fills from left to right as you read.\n" +
-                    "• Copy reply sits across from Generation info.\n" +
-                    "• Recent conversations show up to two lines from where you left off."
+                    "• Branch expansion and collapse buttons now match the reader navigation buttons."
                 )
-                TextButton(shape = androidx.compose.foundation.shape.RoundedCornerShape(8.dp), onClick = { context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse("https://github.com/jen9czech/lm-studio-conversation-reader/releases/latest"))) }) { Text("Check GitHub for more information") }
+                TextButton(shape = androidx.compose.foundation.shape.RoundedCornerShape(8.dp), onClick = { context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse("https://github.com/jen9czech/lm-studio-conversation-reader/releases"))) }) { Text("Recent updates on GitHub") }
             } },
             confirmButton = { TextButton(shape = androidx.compose.foundation.shape.RoundedCornerShape(8.dp), onClick = { showWhatsNew = false; store.preferences.edit().putInt("lastSeenVersionCode", BuildConfig.VERSION_CODE).apply() }) { Text("Got it") } })
         LaunchedEffect(showWhatsNew) { if (!showWhatsNew) store.preferences.edit().putInt("lastSeenVersionCode", BuildConfig.VERSION_CODE).apply() }
@@ -138,13 +152,14 @@ fun ReaderApp() {
                         if (active == null) placeable.placeRelative(0, 0)
                     }
                 }.then(if (active != null) Modifier.clearAndSetSemantics { } else Modifier)) {
-                Library(entries, busy, store, folderRequest, libraryRevision, active == null, librarySearch, libraryQuery, onQuery = { libraryQuery = it }, onSearch = { librarySearch = true }, onCloseSearch = { librarySearch = false }, onSettings = { settings = true }, onFolderRequestHandled = { folderRequest = 0 }, onFolderOpen = { file -> scope.launch {
+                Library(entries, busy, store, folderRequest, libraryRevision, linkedRefreshRequest, active == null, librarySearch, libraryQuery, onQuery = { libraryQuery = it }, onSearch = { librarySearch = true }, onCloseSearch = { librarySearch = false }, onSettings = { settings = true }, onFolderRequestHandled = { folderRequest = 0 }, onFolderOpen = { file -> scope.launch {
                     resumeReading = false
                     busy = true
                     try {
                         activeEntry = withContext(Dispatchers.IO) { store.openLinked(file) }
                         activeEntry?.let { activeReference = store.reference(it); store.opened(it.id); store.reading.record(it, store.reference(it)) }
-                    } catch (e: Exception) { notice = "Cannot open file: ${e.message}" }
+                    } catch (e: LinkedConversationUnavailable) { linkedRefreshRequest++; notice = linkedConversationUnavailableMessage }
+                    catch (e: Exception) { notice = "Cannot open file: ${e.message}" }
                     finally { busy = false }
                 } }, onReferenceOpen = { reference, resume -> scope.launch {
                     if (busy) return@launch
@@ -153,9 +168,10 @@ fun ReaderApp() {
                         val opened = withContext(Dispatchers.IO) { store.openReference(reference) }
                         resumeReading = resume
                         activeEntry = opened
-                        activeReference = reference
+                        activeReference = store.reference(opened)
                         store.opened(opened.id); store.reading.record(opened, store.reference(opened))
-                    } catch (e: Exception) { notice = "Cannot open conversation: ${e.message}" }
+                    } catch (e: LinkedConversationUnavailable) { linkedRefreshRequest++; notice = linkedConversationUnavailableMessage }
+                    catch (e: Exception) { notice = "Cannot open conversation: ${e.message}" }
                     finally { busy = false }
                 } }, onImport = { importer.launch(arrayOf("*/*")) }, onRemove = { entry -> scope.launch {
                     runCatching { withContext(Dispatchers.IO) { store.remove(entry.id) } }.onFailure { notice = it.message }
@@ -180,7 +196,7 @@ fun ReaderApp() {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun Library(entries: List<ImportedConversation>, busy: Boolean, store: LibraryStore, folderRequest: Int, revision: Int, visibleScreen: Boolean, showSearch: Boolean, query: String, onQuery: (String) -> Unit, onSearch: () -> Unit, onCloseSearch: () -> Unit, onSettings: () -> Unit, onFolderRequestHandled: () -> Unit, onFolderOpen: (LibraryStore.FolderFile) -> Unit, onReferenceOpen: (String, Boolean) -> Unit, onImport: () -> Unit, onRemove: (ImportedConversation) -> Unit) {
+private fun Library(entries: List<ImportedConversation>, busy: Boolean, store: LibraryStore, folderRequest: Int, revision: Int, linkedRefreshRequest: Int, visibleScreen: Boolean, showSearch: Boolean, query: String, onQuery: (String) -> Unit, onSearch: () -> Unit, onCloseSearch: () -> Unit, onSettings: () -> Unit, onFolderRequestHandled: () -> Unit, onFolderOpen: (LibraryStore.FolderFile) -> Unit, onReferenceOpen: (String, Boolean) -> Unit, onImport: () -> Unit, onRemove: (ImportedConversation) -> Unit) {
     val searchScope = rememberCoroutineScope()
     val linkedList = rememberLazyListState()
     val importedList = rememberLazyListState()
@@ -193,6 +209,10 @@ private fun Library(entries: List<ImportedConversation>, busy: Boolean, store: L
     var librarySource by rememberSaveable { mutableStateOf(source.takeIf { it in BrowsingViews } ?: "Folders") }
     var path by rememberSaveable { mutableStateOf("") }
     var selectedModel by rememberSaveable { mutableStateOf<String?>(null) }
+    var expandedBranches by rememberSaveable { mutableStateOf(listOf<String>()) }
+    fun toggleBranches(id: String) {
+        expandedBranches = if (id in expandedBranches) expandedBranches - id else expandedBranches + id
+    }
     val folderScope = "$linkedFolder:$path"
     val conversationScope = if (source == "Folders") "$source:$folderScope" else source
     var sortField by rememberLibrarySortField(store.preferences, "sortField", conversationScope, "Date")
@@ -217,7 +237,6 @@ private fun Library(entries: List<ImportedConversation>, busy: Boolean, store: L
         rememberFolderPosition()
         path = destination
         pendingPosition = folderPositions["Folders:$destination"] ?: listOf(0, 0)
-        if (showSearch) { onQuery(""); onCloseSearch() }
     }
     fun selectView(mode: String) {
         if (source == mode && mode == "Folders" && path.isNotEmpty()) {
@@ -226,10 +245,8 @@ private fun Library(entries: List<ImportedConversation>, busy: Boolean, store: L
         }
         if (source == mode && mode == "Models" && selectedModel != null) {
             selectedModel = null
-            if (showSearch) { onQuery(""); onCloseSearch() }
             return
         }
-        if (source != mode && showSearch) onQuery("")
         rememberFolderPosition()
         source = mode
         if (mode in BrowsingViews) librarySource = mode
@@ -237,37 +254,58 @@ private fun Library(entries: List<ImportedConversation>, busy: Boolean, store: L
     }
     LaunchedEffect(pendingPosition, source, path) { pendingPosition?.let { linkedList.scrollToItem(it[0], it[1]); pendingPosition = null } }
     var files by remember { mutableStateOf<List<LibraryStore.FolderFile>>(emptyList()) }
-    var scanning by remember { mutableStateOf(false) }
+    val branchRoots = remember(files) { libraryBranchRoots(files, store::linkedId) }
+    var scanning by remember { mutableStateOf(linkedFolder != null) }
     var scanDone by remember { mutableIntStateOf(0) }
     var scanTotal by remember { mutableIntStateOf(0) }
     var localRevision by remember { mutableIntStateOf(0) }
     var folderError by remember { mutableStateOf<String?>(null) }
     var refreshKey by remember { mutableIntStateOf(0) }
+    LifecycleEventEffect(Lifecycle.Event.ON_START) { refreshKey++ }
+    val refreshLinkedFiles: (() -> Unit)? = if (linkedFolder == null) null else ({
+        if (!scanning) {
+            scanning = true
+            refreshKey++
+        }
+    })
     val folderPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
         if (uri != null) {
             runCatching { store.link(uri) }.onSuccess {
+                if (linkedFolder != uri.toString()) files = emptyList()
                 linkedFolder = uri.toString()
                 path = ""
                 source = "Folders"
                 librarySource = "Folders"
                 folderPositions = emptyMap()
                 pendingPosition = listOf(0, 0)
-                if (showSearch) onCloseSearch()
-                onQuery("")
                 refreshKey++
             }.onFailure { folderError = it.message }
         }
     }
     LaunchedEffect(folderRequest) { if (folderRequest > 0) { folderPicker.launch(store.preferences.getString("linkedFolder", null)?.let { android.net.Uri.parse(it) }); onFolderRequestHandled() } }
-    LaunchedEffect(refreshKey) {
-                if (linkedFolder != null) {
-                    files = withContext(Dispatchers.IO) { store.cachedFolder() }
-                    scanning = true
-                    try { files = withContext(Dispatchers.IO) { store.scanFolder { discovered, done, total -> files = discovered; scanDone = done; scanTotal = total } }; folderError = null }
-                    catch (e: kotlinx.coroutines.CancellationException) { throw e }
-                    catch (e: Exception) { folderError = "Folder unavailable: ${e.message}" }
-                    finally { scanning = false }
+    LaunchedEffect(refreshKey, linkedRefreshRequest) {
+        if (linkedFolder != null && refreshKey > 0) {
+            scanning = true
+            scanDone = 0
+            scanTotal = 0
+            folderError = null
+            try {
+                files = withContext(Dispatchers.IO) {
+                    store.scanFolder { discovered, done, total ->
+                        files = discovered
+                        scanDone = done
+                        scanTotal = total
+                    }
                 }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                files = emptyList()
+                folderError = "Folder unavailable: ${e.message}"
+            } finally {
+                scanning = false
+            }
+        }
     }
     var removing by remember { mutableStateOf<ImportedConversation?>(null) }
     BackHandler(visibleScreen && source == "Folders" && path.isNotEmpty() && !showSearch) { navigateFolder(path.substringBeforeLast('/', "")) }
@@ -297,6 +335,7 @@ private fun Library(entries: List<ImportedConversation>, busy: Boolean, store: L
             id != null && (id.startsWith("linked_") || id in importIds)
         }
     }
+    val linkedFileIds = remember(files) { files.filterNot { it.isDirectory }.mapTo(mutableSetOf()) { store.linkedId(it.uri) } }
     val folderCounts = remember(files) { folderFileCounts(files.map { it.path to it.isDirectory }) }
     val filtered = remember(entries, query, showSearch, sortField, descending) {
         val comparator = when (sortField) {
@@ -313,12 +352,14 @@ private fun Library(entries: List<ImportedConversation>, busy: Boolean, store: L
                 .map { it.path.removePrefix(prefix) }
                 .sortedWith((if (folderGroupDescending) folderSorter.reversed() else folderSorter).thenBy { it })
             val sorter = when (sortField) { "Name" -> compareBy<LibraryStore.FolderFile> { it.title.lowercase() }; "Length" -> compareBy<LibraryStore.FolderFile> { it.words ?: -1 }; else -> compareBy<LibraryStore.FolderFile> { it.modified } }
-            val visible = files.filter { file ->
+            val fileOrder = (if (descending) sorter.reversed() else sorter).thenBy { it.title.lowercase() }.thenBy { it.path }
+            val scopedFiles = files.filter { file ->
                 if (file.isDirectory) return@filter false
-                val allFiles = source == "All files"
-                val inScope = allFiles || (file.path.startsWith(prefix) && '/' !in file.path.removePrefix(prefix))
-                inScope && (!showSearch || matchesLibraryConversation(file.title, query, searchConversationText, store.linkedId(file.uri) in indexHits))
-            }.sortedWith((if (descending) sorter.reversed() else sorter).thenBy { it.title.lowercase() }.thenBy { it.path })
+                source == "All files" || (file.path.startsWith(prefix) && '/' !in file.path.removePrefix(prefix))
+            }.sortedWith(fileOrder)
+            val linkedRows = libraryBranchRows(scopedFiles, { store.linkedId(it.uri) }, branchRoots, expandedBranches, filtering) { file ->
+                !showSearch || matchesLibraryConversation(file.title, query, searchConversationText, store.linkedId(file.uri) in indexHits)
+            }
             val visibleFolders = folders.filter { !showSearch || matchesLibraryName(it, query) }
 
     val modelItems = remember(entries, files) {
@@ -367,7 +408,8 @@ private fun Library(entries: List<ImportedConversation>, busy: Boolean, store: L
                     label = { Text("Include conversation text") })
             }
             val last = recent.firstOrNull { item ->
-                source != "Imported" || entries.any { it.id == store.referenceId(item.reference) }
+                val id = store.referenceId(item.reference)
+                entries.any { it.id == id } || (source != "Imported" && id in linkedFileIds)
             }
             if (!showSearch && source !in listOf("Recent", "Bookmarked") && (source != "Models" || selectedModel == null) && (source != "Folders" || path.isEmpty()) && last != null) {
                 val progress = store.referenceId(last.reference)?.let(store::readingProgress)
@@ -414,15 +456,16 @@ private fun Library(entries: List<ImportedConversation>, busy: Boolean, store: L
                 }
             )
         } else Modifier
-        Column(Modifier.weight(1f).then(librarySwipe).padding(horizontal = 16.dp)) content@{
+        Column(Modifier.weight(1f).then(librarySwipe).padding(horizontal = 12.dp)) content@{
             if (source == "Models") {
                 ModelLibraryView(header, modelItems, if (showSearch) query else "", showSearch, clearSearch, bookmarkedIds, modelSortField, modelDescending,
                     onSort = { field, desc -> modelSortField = field; modelDescending = desc; store.preferences.edit().putString("modelConversationSort:${selectedModel.orEmpty()}", field).putBoolean("modelConversationDescending:${selectedModel.orEmpty()}", desc).apply() },
                     groupField = modelGroupField, groupDescending = modelGroupDescending, active = visibleScreen, selectedModel = selectedModel, onSelectModel = {
                         selectedModel = it
-                        if (showSearch) { onQuery(""); onCloseSearch() }
                         searchScope.launch { modelConversationList.scrollToItem(0) }
                     }, groupList = modelGroupList, conversationList = modelConversationList,
+                    branchRoots = branchRoots, expandedBranches = expandedBranches, onToggleBranches = ::toggleBranches,
+                    refreshing = scanning, onRefresh = refreshLinkedFiles,
                     onGroupSort = { field, desc -> modelGroupField = field; modelGroupDescending = desc; store.preferences.edit().putString("modelGroupSort", field).putBoolean("modelGroupDescending", desc).apply() },
                     onOpen = { onReferenceOpen(it, false) },
                     onBookmark = { id -> store.reading.setBookmarked(id, id !in bookmarkedIds); localRevision++ })
@@ -460,11 +503,11 @@ private fun Library(entries: List<ImportedConversation>, busy: Boolean, store: L
                 return@content
             }
             if (source != "Imported") {
-                PinnedLibraryPane(Modifier.weight(1f), controls = {
+                PinnedLibraryPane(Modifier.weight(1f), refreshing = scanning, onRefresh = refreshLinkedFiles, controls = {
                         header()
                         if (linkedFolder != null) {
                             Column {
-                                if (scanning && files.isNotEmpty()) { LinearProgressIndicator(Modifier.fillMaxWidth()); Text("Indexed $scanDone of $scanTotal files", style = MaterialTheme.typography.labelSmall) }
+                                if (scanning && scanTotal > 0) Text("Indexed $scanDone of $scanTotal files", style = MaterialTheme.typography.labelSmall)
                                 folderError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                                 if (source == "Folders" && path.isNotEmpty()) FolderBreadcrumb(path, ::navigateFolder)
                                 val groupCount = visibleFolders.size
@@ -476,8 +519,8 @@ private fun Library(entries: List<ImportedConversation>, busy: Boolean, store: L
                                         store.preferences.edit().putString("folderGroupSort:$folderScope", field).putBoolean("folderGroupDescending:$folderScope", desc).apply()
                                     }
                                 }
-                                if (source == "All files" || (visible.isNotEmpty() && (!groupsVisible || path.isNotEmpty()))) {
-                                    val count = visible.size
+                                if (source == "All files" || (linkedRows.isNotEmpty() && (!groupsVisible || path.isNotEmpty()))) {
+                                    val count = scopedFiles.size
                                     val summary = if (showSearch || (source == "Folders" && path.isEmpty())) null
                                         else "$count ${if (count == 1) "conversation" else "conversations"}"
                                     LibrarySortControl("Conversations", listOf("Date", "Name", "Length"), sortField, descending,
@@ -490,14 +533,18 @@ private fun Library(entries: List<ImportedConversation>, busy: Boolean, store: L
                         if (source == "Folders") items(visibleFolders) { folder ->
                             LibraryGroupRow(folder, folderCounts[prefix + folder] ?: 0, onClick = { navigateFolder(prefix + folder) })
                         }
-                        items(visible, key = { it.uri.toString() }) { file ->
+                        items(linkedRows, key = { it.item.uri.toString() }) { (file, nested, branchCount, expanded) ->
                             val id = store.linkedId(file.uri)
                             LibraryConversationCard(file.title, file.words, file.modified.takeIf { it > 0 },
                                 id in bookmarkedIds, onOpen = { if (!busy) onFolderOpen(file) },
                                 onBookmark = { store.reading.setBookmarked(id, id !in bookmarkedIds); localRevision++ },
-                                snippet = indexHits[id], error = file.error, prompts = file.prompts)
+                                snippet = indexHits[id], error = file.error, prompts = file.prompts,
+                                modifier = if (nested) Modifier.padding(start = 16.dp) else Modifier,
+                                actions = {
+                                    if (branchCount > 0) LibraryBranchAction(branchCount, expanded) { toggleBranches(id) }
+                                })
                         }
-                        if (!scanning && visible.isEmpty() && (source != "Folders" || visibleFolders.isEmpty())) item(key = "library:empty") {
+                        if (!scanning && linkedRows.isEmpty() && (source != "Folders" || visibleFolders.isEmpty())) item(key = "library:empty") {
                             when {
                                 linkedFolder == null -> LibraryEmptyState(folderError ?: "No linked folder", "Link a folder", linkFolder)
                                 filtering && (files.isNotEmpty() || folderError == null) -> LibrarySearchEmpty(searchComplete, clearSearch,
@@ -507,13 +554,7 @@ private fun Library(entries: List<ImportedConversation>, busy: Boolean, store: L
                             }
                         }
                     }
-                    LazyScrollSlider(linkedList, listOf(source, path, sortField, descending, query, visible.map { it.uri.toString() }))
-                    if (scanning && files.isEmpty()) Surface(Modifier.align(Alignment.Center), shape = RoundedCornerShape(16.dp), tonalElevation = 8.dp) {
-                        Column(Modifier.padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                            CircularProgressIndicator(Modifier.size(32.dp))
-                            Text("Refreshing..")
-                        }
-                    }
+                    LazyScrollSlider(linkedList, listOf(source, path, sortField, descending, query, linkedRows.map { it.item.uri.toString() }))
                 }
                 return@content
             }

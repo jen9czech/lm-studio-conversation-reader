@@ -7,11 +7,13 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
@@ -20,21 +22,35 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.constrainWidth
+import androidx.compose.ui.unit.constrainHeight
 
 internal val BrowsingViews = listOf("Folders", "All files", "Models", "Imported")
 
 @Composable
-internal fun PinnedLibraryPane(modifier: Modifier, controls: @Composable ColumnScope.() -> Unit, content: @Composable BoxScope.() -> Unit) {
+@OptIn(ExperimentalMaterial3Api::class)
+internal fun PinnedLibraryPane(
+    modifier: Modifier, controls: @Composable ColumnScope.() -> Unit, refreshing: Boolean = false,
+    onRefresh: (() -> Unit)? = null, content: @Composable BoxScope.() -> Unit
+) {
     BoxWithConstraints(modifier.fillMaxWidth()) {
         // Give rows room even when the keyboard or a short window limits the viewport.
         val controlsHeight = maxHeight - minOf(112.dp, maxHeight / 2)
         Column(Modifier.fillMaxSize()) {
             Column(Modifier.fillMaxWidth().heightIn(max = controlsHeight).verticalScroll(rememberScrollState()), content = controls)
-            Box(Modifier.weight(1f).fillMaxWidth(), content = content)
+            val rows = Modifier.weight(1f).fillMaxWidth()
+            if (onRefresh == null) Box(rows, content = content)
+            else PullToRefreshBox(refreshing, onRefresh, rows.semantics {
+                if (refreshing) stateDescription = "Refreshing library"
+                else customActions = listOf(CustomAccessibilityAction("Refresh library") { onRefresh(); true })
+            }, content = content)
         }
     }
 }
@@ -68,9 +84,20 @@ internal fun FolderBreadcrumb(path: String, onNavigate: (String) -> Unit) {
 
 @Composable
 internal fun SelectedGroupHeader(onBack: () -> Unit, content: @Composable RowScope.() -> Unit) {
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        NavigationArrowButton(forward = false, label = "Back to groups", onClick = onBack)
         content()
-        IconButton(onClick = onBack) { Icon(painterResource(R.drawable.ic_up), "Back to groups") }
+    }
+}
+
+internal fun verticalArrow(up: Boolean) = if (up) "↑" else "↓"
+
+@Composable
+internal fun LibraryBranchAction(count: Int, expanded: Boolean, onClick: () -> Unit) {
+    val label = "${if (expanded) "Hide" else "Show"} $count ${if (count == 1) "branch" else "branches"}"
+    NavigationActionButton(label, onClick = onClick) {
+        ExpansionChevron(expanded, Modifier.size(24.dp))
     }
 }
 
@@ -107,8 +134,8 @@ internal fun LibraryBottomNavigation(source: String, onSelect: (String) -> Unit)
         Triple("Recent", R.drawable.ic_history, source == "Recent"),
         Triple("Bookmarked", R.drawable.ic_bookmark, source == "Bookmarked")
     )
-    Surface(color = MaterialTheme.colorScheme.surfaceContainer) {
-        Row(Modifier.fillMaxWidth().height(48.dp).selectableGroup()) {
+    BottomNavigationSurface {
+        Row(Modifier.fillMaxSize().selectableGroup()) {
             options.forEach { (name, icon, selected) ->
                 Box(
                     modifier = Modifier.weight(1f).fillMaxHeight().selectable(
@@ -135,9 +162,14 @@ internal fun LibraryBottomNavigation(source: String, onSelect: (String) -> Unit)
 }
 
 @Composable
+internal fun BottomNavigationSurface(content: @Composable () -> Unit) {
+    Surface(Modifier.fillMaxWidth().height(48.dp), color = MaterialTheme.colorScheme.surfaceContainer, content = content)
+}
+
+@Composable
 internal fun LibraryGroupRow(name: String, count: Int, model: Boolean = false, onClick: () -> Unit) {
     Surface(onClick = onClick, shape = RoundedCornerShape(18.dp), color = MaterialTheme.colorScheme.surfaceContainer) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = if (model) 14.dp else 5.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = if (model) 14.dp else 5.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Surface(shape = RoundedCornerShape(13.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh) {
                 Box(Modifier.size(40.dp), contentAlignment = Alignment.Center) { Icon(painterResource(if (model) R.drawable.ic_model else R.drawable.ic_folder), null, Modifier.size(22.dp), tint = MaterialTheme.colorScheme.primary) }
             }
@@ -148,7 +180,6 @@ internal fun LibraryGroupRow(name: String, count: Int, model: Boolean = false, o
                     contentDescription = "$formatted ${if (count == 1) "conversation" else "conversations"}"
                 }, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            Icon(painterResource(R.drawable.ic_chevron), null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }
@@ -176,9 +207,11 @@ internal fun LibraryConversationCard(
     error: String? = null,
     lastOpened: Boolean = false,
     prompts: Int? = null,
+    modifier: Modifier = Modifier,
+    actions: @Composable RowScope.() -> Unit = {},
     trailing: @Composable RowScope.() -> Unit = {}
 ) {
-    Column {
+    Column(modifier) {
         Surface(onClick = onOpen, modifier = Modifier.fillMaxWidth(), color = MaterialTheme.colorScheme.background) {
             Row(Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(start = 4.dp, top = 6.dp, bottom = 6.dp),
                 verticalAlignment = Alignment.CenterVertically) {
@@ -186,11 +219,11 @@ internal fun LibraryConversationCard(
                     Text(title, style = MaterialTheme.typography.titleMedium,
                         maxLines = 2, overflow = TextOverflow.Ellipsis)
                     val length = words?.let { "${java.text.NumberFormat.getIntegerInstance().format(it)} words" } ?: "Length unavailable"
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         val dateText = date(timestamp)
-                        val promptText = prompts?.let { "${java.text.NumberFormat.getIntegerInstance().format(it)} ${if (it == 1) "prompt" else "prompts"} · " }.orEmpty()
-                        Text("$promptText$length · ${if (lastOpened) "Opened $dateText" else dateText}", Modifier.weight(1f, fill = false),
-                            style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        val promptText = prompts?.let { "${java.text.NumberFormat.getIntegerInstance().format(it)} ${if (it == 1) "prompt" else "prompts"}" }
+                        val fields = listOfNotNull(promptText, length, if (lastOpened) "Opened $dateText" else dateText)
+                        ConversationMetadata(fields, Modifier.weight(1f))
                         trailing()
                     }
                     if (snippet != null && snippet.snippet.isNotBlank()) {
@@ -205,10 +238,54 @@ internal fun LibraryConversationCard(
                     if (error != null) Text("Cannot read: $error", style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.error)
                 }
+                actions()
                 BookmarkButton(bookmarked, onBookmark)
             }
         }
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+    }
+}
+
+@Composable
+private fun ConversationMetadata(fields: List<String>, modifier: Modifier) {
+    val style = MaterialTheme.typography.labelSmall
+    val color = MaterialTheme.colorScheme.onSurfaceVariant
+    Layout(modifier = modifier, content = {
+        fields.forEachIndexed { index, field ->
+            if (index > 0) {
+                Text("·", Modifier.padding(horizontal = 4.dp).clearAndSetSemantics {}, style = style, color = color, maxLines = 1)
+            }
+            Text(field, style = style, color = color, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+    }) { measurables, constraints ->
+        val itemConstraints = constraints.copy(minWidth = 0, minHeight = 0)
+        val items = measurables.map { it.measure(itemConstraints) }
+        val positions = arrayOfNulls<IntOffset>(items.size)
+        var x = items.first().width
+        var y = 0
+        var width = x
+        val lineHeight = items.maxOf { it.height }
+        positions[0] = IntOffset.Zero
+        for (fieldIndex in 2 until items.size step 2) {
+            val separatorIndex = fieldIndex - 1
+            val separatorWidth = items[separatorIndex].width
+            val fieldWidth = items[fieldIndex].width
+            if (x + separatorWidth + fieldWidth <= constraints.maxWidth) {
+                positions[separatorIndex] = IntOffset(x, y)
+                x += separatorWidth
+            } else {
+                x = 0
+                y += lineHeight
+            }
+            positions[fieldIndex] = IntOffset(x, y)
+            x += fieldWidth
+            width = maxOf(width, x)
+        }
+        layout(constraints.constrainWidth(width), constraints.constrainHeight(y + lineHeight)) {
+            positions.forEachIndexed { index, position ->
+                position?.let { items[index].placeRelative(it.x, it.y) }
+            }
+        }
     }
 }
 
@@ -225,16 +302,13 @@ internal fun ResumeReadingCard(
         onClick = onOpen,
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
         shape = RoundedCornerShape(24.dp),
-        modifier = modifier.fillMaxWidth()
+        modifier = modifier.fillMaxWidth().then(if (inRecent) Modifier else Modifier.semantics { contentDescription = "Continue reading" })
     ) {
         Column(Modifier.padding(horizontal = 14.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
             val italic = androidx.compose.ui.text.font.FontStyle.Italic
-            if (!inRecent) {
-                Text("Continue reading", style = MaterialTheme.typography.labelSmall, fontStyle = italic)
-            }
             Text(reading.title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall)
             if (reading.excerpt.isNotBlank()) {
-                Text(reading.excerpt, maxLines = if (inRecent) 2 else 1, overflow = TextOverflow.Ellipsis,
+                Text(reading.excerpt, maxLines = 2, overflow = TextOverflow.Ellipsis,
                     style = MaterialTheme.typography.bodySmall, fontStyle = italic)
             }
             if (progress != null) {

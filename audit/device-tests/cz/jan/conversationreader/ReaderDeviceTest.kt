@@ -47,11 +47,11 @@ class ReaderDeviceTest {
             compose.onNodeWithContentDescription("Expand prompt").performClick()
             compose.onNodeWithContentDescription("Collapse prompt").performScrollTo().performClick()
             compose.onNodeWithContentDescription("Show thinking").performClick()
-            compose.onNodeWithText("↑ Collapse thinking").performScrollTo().performClick()
+            compose.onNodeWithContentDescription("Close thinking section").performScrollTo().performClick()
             repeat(2) {
-                repeat(5) { compose.onNodeWithText("Next ↓").assertIsEnabled().performClick(); compose.waitForIdle() }
-                compose.onNodeWithText("Next ↓").assertIsNotEnabled()
-                repeat(5) { compose.onNodeWithText("↑ Previous").assertIsEnabled().performClick(); compose.waitForIdle() }
+                repeat(5) { compose.onNodeWithContentDescription("Next prompt").assertIsEnabled().performClick(); compose.waitForIdle() }
+                compose.onNodeWithContentDescription("Next prompt").assertIsNotEnabled()
+                repeat(5) { compose.onNodeWithContentDescription("Previous prompt").assertIsEnabled().performClick(); compose.waitForIdle() }
             }
             compose.onNodeWithContentDescription("Search").performClick()
             compose.onNode(hasSetTextAction()).performTextInput("searchmarker")
@@ -66,32 +66,23 @@ class ReaderDeviceTest {
         }
     }
 
-    @Test fun readingPercentageTileFillsFromLeftToRight() {
+    @Test fun readingProgressSliderSeeksThroughConversation() {
         ActivityScenario.launch(MainActivity::class.java).use {
             openConversation()
             val progress = compose.onNodeWithContentDescription("Reading progress:", substring = true)
-            val initial = progress.captureToImage().asAndroidBitmap()
-            compose.onNodeWithContentDescription("Next prompt").assertIsEnabled().performClick()
+            progress.performTouchInput {
+                swipe(Offset(width * .05f, center.y), Offset(width * .75f, center.y))
+            }
             compose.waitUntil(10_000) {
-                compose.onAllNodesWithContentDescription("Reading progress: 0 percent").fetchSemanticsNodes().isEmpty()
+                compose.onAllNodesWithContentDescription("Reading progress:", substring = true).fetchSemanticsNodes().any {
+                    val description = it.config[androidx.compose.ui.semantics.SemanticsProperties.ContentDescription].single()
+                    description.removePrefix("Reading progress: ").removeSuffix(" percent").toInt() in 65..85
+                }
             }
-            val description = progress.fetchSemanticsNode().config[androidx.compose.ui.semantics.SemanticsProperties.ContentDescription].single()
-            val percent = description.removePrefix("Reading progress: ").removeSuffix(" percent").toInt()
-            val advanced = progress.captureToImage().asAndroidBitmap()
-            val boundary = advanced.width * percent / 100
-            val inside = boundary - 3
-            val outside = boundary + 3
-            for (y in listOf(advanced.height / 4, advanced.height * 3 / 4)) {
-                assertNotEquals(initial.getPixel(inside, y), advanced.getPixel(inside, y))
-                assertEquals(initial.getPixel(outside, y), advanced.getPixel(outside, y))
-            }
-
-            compose.onNodeWithContentDescription("Previous prompt").performClick()
+            progress.performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.SetProgress) { it(0f) }
             compose.waitUntil(10_000) {
                 compose.onAllNodesWithContentDescription("Reading progress: 0 percent").fetchSemanticsNodes().isNotEmpty()
             }
-            val reset = progress.captureToImage().asAndroidBitmap()
-            assertEquals(initial.getPixel(inside, initial.height / 4), reset.getPixel(inside, reset.height / 4))
         }
     }
 
@@ -161,6 +152,26 @@ class ReaderDeviceTest {
         directory.resolve("$name.png").outputStream().use { bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
     }
 
+    @Test fun libraryMetadataMovesTheWholeDateToTheNextLine() {
+        val timestamp = 1_795_500_000_000L
+        val file = context.filesDir.resolve("conversations/device-quality.json")
+        file.writeText(JSONObject(file.readText()).put("createdAt", timestamp).toString())
+        context.getSharedPreferences("reader", Context.MODE_PRIVATE).edit().putFloat("font", 26f).commit()
+
+        ActivityScenario.launch(MainActivity::class.java).use {
+            compose.onNode(hasText("Imported") and hasClickAction()).performClick()
+            val dateField = compose.onNodeWithText(date(timestamp), useUnmergedTree = true).assertIsDisplayed()
+            val counts = compose.onNodeWithText(" words", substring = true, useUnmergedTree = true).assertIsDisplayed()
+            assertTrue(dateField.getUnclippedBoundsInRoot().top >= counts.getUnclippedBoundsInRoot().bottom)
+            val layouts = mutableListOf<androidx.compose.ui.text.TextLayoutResult>()
+            dateField.performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.GetTextLayoutResult) { it(layouts) }
+            assertEquals(1, layouts.single().lineCount)
+            assertFalse("The complete date must be visible", layouts.single().isLineEllipsized(0))
+            compose.onNodeWithText("Device quality conversation").performClick()
+            compose.waitUntil(20_000) { compose.onAllNodesWithContentDescription("Reading preferences").fetchSemanticsNodes().isNotEmpty() }
+        }
+    }
+
     @Test fun recentCardsShowTwoExcerptLinesWithoutTheContinueReadingLabel() {
         val store = LibraryStore(context)
         val imported = store.load().first.single { it.id == "device-quality" }
@@ -176,11 +187,11 @@ class ReaderDeviceTest {
                 return layouts.single().lineCount
             }
 
-            compose.waitUntil(20_000) { compose.onAllNodesWithText("Continue reading").fetchSemanticsNodes().isNotEmpty() }
+            compose.waitUntil(20_000) { compose.onAllNodesWithContentDescription("Continue reading").fetchSemanticsNodes().isNotEmpty() }
             assertEquals(1, excerptLineCount())
             compose.onNodeWithContentDescription("Recent").performClick()
             compose.onNodeWithText("Recent conversations").assertIsDisplayed()
-            compose.onNodeWithText("Continue reading").assertDoesNotExist()
+            compose.onNodeWithContentDescription("Continue reading").assertDoesNotExist()
             assertEquals(2, excerptLineCount())
         }
     }
@@ -201,8 +212,8 @@ class ReaderDeviceTest {
             compose.waitUntil(20_000) { compose.onAllNodesWithText("Reader footer layout").fetchSemanticsNodes().isNotEmpty() }
             compose.onAllNodesWithText("Reader footer layout").onLast().performClick()
             val reader = compose.onNode(hasScrollToIndexAction())
-            reader.performScrollToNode(hasText("Generation info ↓"))
-            val info = compose.onNodeWithText("Generation info ↓").assertIsDisplayed()
+            reader.performScrollToNode(hasText("Generation info"))
+            val info = compose.onNodeWithText("Generation info").assertIsDisplayed()
             val copy = compose.onNodeWithContentDescription("Copy reply").assertIsDisplayed()
             val infoBounds = info.getUnclippedBoundsInRoot()
             val copyBounds = copy.getUnclippedBoundsInRoot()

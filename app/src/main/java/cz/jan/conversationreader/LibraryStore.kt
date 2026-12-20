@@ -7,6 +7,7 @@ import android.provider.OpenableColumns
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.io.FileNotFoundException
 import java.security.MessageDigest
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -21,6 +22,9 @@ data class LibraryEntry(val id: String, val conversation: Conversation, val impo
 
 internal data class ImportMetadata(val modified: Long, val size: Long, val title: String, val createdAt: Long?, val words: Int, val models: List<String>, val prompts: Int? = null)
 internal data class ImportedConversation(val id: String, val fileName: String, val metadata: ImportMetadata)
+internal class LinkedConversationUnavailable(cause: Exception) : Exception(cause)
+
+private const val externalStorageDocuments = "com.android.externalstorage.documents"
 
 class LibraryStore(private val context: Context) {
     val preferences = context.getSharedPreferences("reader", Context.MODE_PRIVATE)
@@ -34,7 +38,7 @@ class LibraryStore(private val context: Context) {
         val buffer = ByteArray(8192)
         var count = stream.read(buffer)
         while (count != -1) {
-            require(output.size() + count <= 20 * 1024 * 1024) { "File exceeds the 20 MB limit." }
+            check(output.size() + count <= 20 * 1024 * 1024) { "File exceeds the 20 MB limit." }
             output.write(buffer, 0, count)
             count = stream.read(buffer)
         }
@@ -57,26 +61,32 @@ class LibraryStore(private val context: Context) {
         val tree = Uri.parse(preferences.getString("linkedFolder", null) ?: return@coroutineScope emptyList())
         val cached = cachedFolder().associateBy { it.uri.toString() }
         val result = mutableListOf<FolderFile>()
-        val visited = mutableSetOf<String>()
+        val root = DocumentsContract.getTreeDocumentId(tree)
+        val discoveredIds = mutableSetOf(root)
+        var scannedFolders = 0
         fun scan(id: String, path: String) {
-            check(visited.size < 10000) { "Folder contains too many directories." }
-            if (!visited.add(id)) return
+            ensureActive()
+            check(scannedFolders++ < 10000) { "Folder contains too many directories." }
             val children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, id)
             val cursor = context.contentResolver.query(children, arrayOf("document_id", "_display_name", "mime_type", "last_modified", "_size"), null, null, null) ?: error("Cannot read linked folder. Choose it again.")
             val directories = mutableListOf<Pair<String, String>>()
             cursor.use { c -> while (c.moveToNext()) {
-                val child = c.getString(0); val name = c.getString(1) ?: "Untitled"
+                val child = c.getString(0)
+                val name = c.getString(1) ?: "Untitled"
+                val folder = c.getString(2) == DocumentsContract.Document.MIME_TYPE_DIR
+                // Syncthing stores replaced and deleted files under .stversions.
+                if (folder && name.equals(".stversions", ignoreCase = true)) continue
+                if (!folder && !name.endsWith(".json", true) && !name.endsWith(".conversation", true)) continue
+                if (!discoveredIds.add(child)) continue
                 val relative = if (path.isEmpty()) name else "$path/$name"
                 val uri = DocumentsContract.buildDocumentUriUsingTree(tree, child)
-                val folder = c.getString(2) == DocumentsContract.Document.MIME_TYPE_DIR
-                if (folder || name.endsWith(".json", true) || name.endsWith(".conversation", true)) {
-                    result += FolderFile(relative, uri, c.getLong(3), folder, size = if (c.isNull(4)) null else c.getLong(4))
-                    if (folder) directories += child to relative
-                }
+                result += FolderFile(relative, uri, c.getLong(3), folder, size = if (c.isNull(4)) null else c.getLong(4))
+                if (folder) directories += child to relative
             } }
             directories.forEach { (child, relative) -> scan(child, relative) }
         }
-        scan(DocumentsContract.getTreeDocumentId(tree), "")
+        scan(root, "")
+        ensureActive()
         val provisional = result.map { f -> cached[f.uri.toString()]?.takeIf { reusableMetadata(it.modified, it.size, f.modified, f.size) }?.let { f.copy(title = it.title, words = it.words, error = it.error, models = it.models, prompts = it.prompts) } ?: f }.toMutableList()
         val totalFiles = result.count { !it.isDirectory }
         onProgress(provisional.toList(), 0, totalFiles)
@@ -101,6 +111,7 @@ class LibraryStore(private val context: Context) {
                 }
             }
             synchronized(provisional) {
+                ensureActive()
                 provisional[index] = enriched
                 if (!file.isDirectory) {
                     val done = completed.incrementAndGet()
@@ -121,7 +132,16 @@ class LibraryStore(private val context: Context) {
         updated
     }
     fun openLinked(file: FolderFile): LibraryEntry {
-        val raw = bytes(file.uri)
+        val raw = try {
+            bytes(file.uri)
+        } catch (e: SecurityException) {
+            throw LinkedConversationUnavailable(e)
+        } catch (e: FileNotFoundException) {
+            throw LinkedConversationUnavailable(e)
+        } catch (e: IllegalArgumentException) {
+            // ExternalStorageProvider can report a missing file as a failed tree-membership check.
+            throw LinkedConversationUnavailable(e)
+        }
         val id = linkedId(file.uri)
         return LibraryEntry(id, ConversationParser.parse(raw.toString(Charsets.UTF_8)), file.modified, file.path.substringAfterLast('/'), raw.size.toLong(), file.uri)
     }
@@ -185,10 +205,45 @@ class LibraryStore(private val context: Context) {
         val id = r.getString("id")
         if (id.startsWith("linked_")) {
             val uri = Uri.parse(r.getString("uri"))
-            return openLinked(FolderFile(r.optString("name"), uri, r.optLong("modified")))
+            val file = FolderFile(r.optString("name"), uri, r.optLong("modified"))
+            try {
+                return openLinked(file)
+            } catch (unavailable: LinkedConversationUnavailable) {
+                val tree = preferences.getString("linkedFolder", null)?.let(Uri::parse) ?: throw unavailable
+                if (!DocumentsContract.isTreeUri(uri) || !DocumentsContract.isTreeUri(tree) || tree.authority != uri.authority) {
+                    throw unavailable
+                }
+                val oldDocument = DocumentsContract.getDocumentId(uri)
+                val replacement = DocumentsContract.buildDocumentUriUsingTree(tree, oldDocument)
+                val original = if (replacement == uri) null else try {
+                    openLinked(file.copy(uri = replacement))
+                } catch (_: LinkedConversationUnavailable) {
+                    null
+                }
+                val entry = original ?: reopenMovedConversation(id, file, tree, oldDocument) ?: throw unavailable
+                reading.rebindLinkedReference(id, entry.id, reference(entry))
+                return entry
+            }
         }
         return openImport(id)
     }
+
+    private fun reopenMovedConversation(id: String, file: FolderFile, tree: Uri, oldDocument: String): LibraryEntry? {
+        if (tree.authority != externalStorageDocuments) return null
+        val oldRoot = DocumentsContract.getTreeDocumentId(file.uri)
+        val newRoot = DocumentsContract.getTreeDocumentId(tree)
+        if (oldRoot == newRoot) return null
+        // Android's external-storage provider uses volume-qualified paths as document IDs.
+        val oldPrefix = if (oldRoot.endsWith(':')) oldRoot else "$oldRoot/"
+        val newPrefix = if (newRoot.endsWith(':')) newRoot else "$newRoot/"
+        if (!oldDocument.startsWith(oldPrefix)) return null
+        val relativePath = oldDocument.removePrefix(oldPrefix)
+        if (relativePath.split('/').any { it.isEmpty() || it == "." || it == ".." }) return null
+        val title = reading.recent().firstOrNull { readingReferenceId(it.reference) == id }?.title ?: return null
+        val uri = DocumentsContract.buildDocumentUriUsingTree(tree, newPrefix + relativePath)
+        return openLinked(file.copy(uri = uri)).takeIf { it.conversation.title == title }
+    }
+
     @Synchronized private fun openImport(id: String): LibraryEntry {
         require(id.isNotEmpty() && '/' !in id && '\\' !in id && id !in hiddenImports()) { "This imported conversation is no longer available." }
         val file = File(directory, "$id.json")

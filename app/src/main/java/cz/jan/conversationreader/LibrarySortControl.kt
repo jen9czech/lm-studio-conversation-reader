@@ -8,10 +8,11 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 
@@ -45,11 +46,16 @@ internal fun LibrarySortControl(label: String, fields: List<String>, field: Stri
                 if (summary != null) Text(summary, Modifier.weight(1f), style = MaterialTheme.typography.labelSmall, maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
                 if (inlineAction && action != null) action()
                 Box(modifier = if (summary == null) Modifier else Modifier.widthIn(max = sortWidth), contentAlignment = Alignment.CenterEnd) {
-                    TextButton(shape = androidx.compose.foundation.shape.RoundedCornerShape(8.dp), onClick = { open = true }, contentPadding = PaddingValues(horizontal = 6.dp)) {
-                        Text("$field ${if (descending) "↓" else "↑"}",
+                    TextButton(shape = androidx.compose.foundation.shape.RoundedCornerShape(8.dp), onClick = { open = true },
+                        modifier = Modifier.semantics {
+                            contentDescription = "Sort $label"
+                            stateDescription = "$field, ${if (descending) "descending" else "ascending"}"
+                        }, contentPadding = PaddingValues(horizontal = 6.dp)) {
+                        Text(field,
                             style = MaterialTheme.typography.labelSmall, modifier = Modifier.weight(1f, fill = false), maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
-                        Spacer(Modifier.width(6.dp))
-                        Icon(painterResource(R.drawable.ic_sort), "Sort $label", Modifier.size(20.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text(verticalArrow(!descending), style = MaterialTheme.typography.titleLarge,
+                            modifier = Modifier.clearAndSetSemantics {})
                     }
                     DropdownMenu(expanded = open, onDismissRequest = { open = false }, modifier = Modifier.widthIn(min = 300.dp, max = 360.dp)) {
                         SortOptions(fields, field, descending, onSort)
@@ -82,7 +88,8 @@ private fun SortOptions(fields: List<String>, field: String, descending: Boolean
                     modifier = Modifier.weight(1f).heightIn(min = 48.dp).selectable(descending == down, role = Role.RadioButton) { onSort(field, down) }
                         .semantics { contentDescription = label }) {
                     Box(contentAlignment = Alignment.Center) {
-                        Icon(painterResource(if (down) R.drawable.ic_down else R.drawable.ic_up), null, Modifier.size(22.dp))
+                        Text(verticalArrow(!down), style = MaterialTheme.typography.headlineSmall,
+                            modifier = Modifier.clearAndSetSemantics {})
                     }
                 }
             }

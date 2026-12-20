@@ -2,11 +2,7 @@ package cz.jan.conversationreader
 
 import android.content.Intent
 import android.net.Uri
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.*
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
@@ -49,7 +45,7 @@ import androidx.compose.ui.window.DialogProperties
 internal val LibraryViews = listOf("Folders", "All files", "Models", "Imported", "Recent", "Bookmarked")
 
 @Composable
-fun ReaderToolbar(searching: Boolean, query: String, onQuery: (String) -> Unit, onSearch: () -> Unit, onCloseSearch: () -> Unit, onPreferences: () -> Unit, title: String? = null, subtitle: String? = null, onBack: (() -> Unit)? = null, extraActions: @Composable RowScope.() -> Unit = {}, currentView: String? = null, onMenuView: ((String) -> Unit)? = null, searchHint: String = "Search") {
+fun ReaderToolbar(searching: Boolean, query: String, onQuery: (String) -> Unit, onSearch: () -> Unit, onCloseSearch: () -> Unit, onPreferences: () -> Unit, title: String? = null, subtitle: String? = null, onBack: (() -> Unit)? = null, extraActions: @Composable RowScope.() -> Unit = {}, currentView: String? = null, onMenuView: ((String) -> Unit)? = null, searchHint: String = "Search", backActionLabel: String = "Back") {
     var menuOpen by remember { mutableStateOf(false) }
     val focus = remember { FocusRequester() }
     val searchButton = remember { FocusRequester() }
@@ -72,13 +68,8 @@ fun ReaderToolbar(searching: Boolean, query: String, onQuery: (String) -> Unit, 
             returnToSearchButton = false
         }
     }
-    val window = LocalWindowInfo.current.containerSize
-    val titleSize = MaterialTheme.typography.titleLarge.fontSize
-    val stackTitle = title != null && with(LocalDensity.current) {
-        window.width.toDp() < 340.dp * (titleSize.toDp() / 22.dp)
-    }
     Column {
-        Row(Modifier.fillMaxWidth().heightIn(min = if (stackTitle && !searching) 48.dp else 64.dp).padding(horizontal = 8.dp)
+        Row(Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(horizontal = 8.dp)
             .onPreviewKeyEvent { event ->
                 if (searching && event.key == Key.Escape && event.type == KeyEventType.KeyDown) {
                     inputMode.requestInputMode(InputMode.Keyboard)
@@ -93,7 +84,9 @@ fun ReaderToolbar(searching: Boolean, query: String, onQuery: (String) -> Unit, 
                 })
                 if (query.isNotEmpty()) IconButton(onClick = { onQuery("") }) { Icon(painterResource(R.drawable.ic_close), "Clear search") }
             } else {
-                if (onBack != null) IconButton(onClick = onBack) { Icon(painterResource(R.drawable.ic_back), "Back") }
+                if (onBack != null) IconButton(onClick = onBack, modifier = Modifier.semantics {
+                    onClick(label = backActionLabel, action = null)
+                }) { Icon(painterResource(R.drawable.ic_back), "Back") }
                 else Box(Modifier.padding(end = 8.dp)) {
                     if (onMenuView != null) {
                         IconButton(onClick = { menuOpen = true }) {
@@ -111,24 +104,22 @@ fun ReaderToolbar(searching: Boolean, query: String, onQuery: (String) -> Unit, 
                     } else Icon(painterResource(R.drawable.ic_reader), "LM Conversation Reader", tint = androidx.compose.ui.graphics.Color.Unspecified, modifier = Modifier.size(36.dp))
                 }
                 Column(Modifier.weight(1f)) {
-                    if (!stackTitle) ToolbarTitle(title, subtitle)
+                    ToolbarTitle(title, subtitle)
                 }
                 IconButton(onClick = onSearch, modifier = Modifier.focusRequester(searchButton)) { Icon(painterResource(R.drawable.ic_search), "Search") }
                 extraActions()
             }
             if (!searching) IconButton(onClick = onPreferences, modifier = if (title == null) Modifier.semantics { contentDescription = "Reading preferences" } else Modifier) {
-                if (title != null) Icon(painterResource(R.drawable.ic_settings), "Settings") else Text("Aa", style = MaterialTheme.typography.titleMedium)
+                if (title != null) Icon(painterResource(R.drawable.ic_settings), "Settings") else Text("Aa", style = Typography().titleMedium)
             }
-        }
-        if (stackTitle && !searching) Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 8.dp)) {
-            ToolbarTitle(title, subtitle)
         }
     }
 }
 
 @Composable
 private fun ToolbarTitle(title: String?, subtitle: String?) {
-    if (title != null) Text(title, Modifier.semantics { heading() }, style = MaterialTheme.typography.titleLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
+    if (title != null) Text(title, Modifier.semantics { heading() }, style = Typography().titleLarge,
+        color = MaterialTheme.colorScheme.onSurface, softWrap = true)
     if (subtitle != null) Text(subtitle, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
 }
 
@@ -139,6 +130,66 @@ fun InfoRow(label: String, value: String) {
         Text(label, Modifier.weight(2f), style = typography, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Text(value, Modifier.weight(1f), style = typography,
             textAlign = androidx.compose.ui.text.style.TextAlign.End)
+    }
+}
+
+@Composable
+internal fun ExpansionChevron(expanded: Boolean, modifier: Modifier = Modifier,
+    tint: androidx.compose.ui.graphics.Color = LocalContentColor.current) {
+    Icon(painterResource(if (expanded) R.drawable.ic_collapse else R.drawable.ic_expand), null, modifier, tint)
+}
+
+@Composable
+internal fun ExpansionLabel(label: String, expanded: Boolean, style: androidx.compose.ui.text.TextStyle) {
+    Text(label, style = style)
+    Spacer(Modifier.width(4.dp))
+    ExpansionChevron(expanded, Modifier.size(20.dp))
+}
+
+@Composable
+internal fun DirectionalArrow(
+    forward: Boolean, modifier: Modifier = Modifier, label: String? = null,
+    tint: androidx.compose.ui.graphics.Color = LocalContentColor.current
+) {
+    Icon(painterResource(if (forward) R.drawable.ic_forward else R.drawable.ic_back), label, modifier, tint)
+}
+
+@Composable
+internal fun NavigationArrowButton(forward: Boolean, label: String, enabled: Boolean = true, onClick: () -> Unit) {
+    NavigationActionButton(label, enabled, onClick) {
+        DirectionalArrow(forward, Modifier.size(24.dp))
+    }
+}
+
+@Composable
+internal fun NavigationActionButton(label: String, enabled: Boolean = true, onClick: () -> Unit, icon: @Composable () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
+        FilledIconButton(
+            modifier = Modifier.size(40.dp).semantics { contentDescription = label },
+            enabled = enabled,
+            onClick = onClick,
+            shape = FloatingActionButtonDefaults.smallShape,
+            colors = IconButtonDefaults.filledIconButtonColors(
+                containerColor = colors.primaryContainer,
+                contentColor = colors.onPrimaryContainer
+            )
+        ) {
+            icon()
+        }
+    }
+}
+
+@Composable
+internal fun DirectionalLabel(label: String, forward: Boolean, style: androidx.compose.ui.text.TextStyle, maxLines: Int = Int.MAX_VALUE) {
+    if (!forward) {
+        DirectionalArrow(false, Modifier.size(16.dp))
+        Spacer(Modifier.width(4.dp))
+    }
+    Text(label, maxLines = maxLines, style = style)
+    if (forward) {
+        Spacer(Modifier.width(4.dp))
+        DirectionalArrow(true, Modifier.size(16.dp))
     }
 }
 
@@ -154,9 +205,9 @@ fun SearchResultsBar(current: Int, total: Int, complete: Boolean, onPrevious: ()
             if (complete) liveRegion = LiveRegionMode.Polite
             if (total > 0) contentDescription = "Match ${current + 1} of $total"
         }, style = MaterialTheme.typography.labelSmall)
-        if (total > 0) {
-            IconButton(onClick = onPrevious) { Icon(painterResource(R.drawable.ic_up), "Previous result") }
-            IconButton(onClick = onNext) { Icon(painterResource(R.drawable.ic_down), "Next result") }
+        if (total > 1) {
+            NavigationArrowButton(false, "Previous result", current > 0, onPrevious)
+            NavigationArrowButton(true, "Next result", current < total - 1, onNext)
         }
     }
 }
@@ -230,35 +281,14 @@ private fun TextSizeControls(fontSize: Float, onFont: (Float) -> Unit) {
                 style = MaterialTheme.typography.labelLarge)
         }
     }
-    val active = MaterialTheme.colorScheme.primary
-    val inactive = MaterialTheme.colorScheme.surfaceVariant
     Slider(
         value = fontSize, onValueChange = onFont, valueRange = 14f..26f, steps = 11,
         modifier = Modifier.fillMaxWidth().semantics {
             contentDescription = "Text size"
             stateDescription = "${fontSize.toInt()} sp"
         },
-        thumb = {
-            Surface(
-                modifier = Modifier.size(20.dp),
-                shape = androidx.compose.foundation.shape.CircleShape,
-                color = active
-            ) {}
-        },
-        track = { state ->
-            Canvas(Modifier.fillMaxWidth().height(4.dp)) {
-                val leftToRight = layoutDirection == LayoutDirection.Ltr
-                val start = if (leftToRight) 0f else size.width
-                val end = size.width - start
-                val progress = ((state.value - 14f) / 12f).coerceIn(0f, 1f)
-                val center = size.height / 2f
-                drawLine(inactive, Offset(start, center), Offset(end, center), size.height, StrokeCap.Round)
-                if (progress > 0f) {
-                    drawLine(active, Offset(start, center), Offset(start + (end - start) * progress, center),
-                        size.height, StrokeCap.Round)
-                }
-            }
-        }
+        thumb = { SlimSliderThumb() },
+        track = { state -> SlimSliderTrack((state.value - 14f) / 12f) }
     )
 }
 
@@ -288,7 +318,7 @@ internal fun ControlsSheet(title: String, onClose: () -> Unit, allowPartial: Boo
     ModalBottomSheet(onDismissRequest = onClose, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = expanded)) {
         Column(Modifier.fillMaxWidth().heightIn(max = height * .82f).padding(horizontal = 16.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text(title, Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.titleLarge)
+                Text(title, Modifier.weight(1f).semantics { heading() }, style = Typography().titleLarge)
             }
             val scroll = rememberScrollState()
             Box(Modifier.weight(1f, fill = false)) {
@@ -305,9 +335,9 @@ internal fun ReaderDetailScreen(title: String, onClose: () -> Unit, compact: Boo
     Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
         Surface(Modifier.fillMaxSize()) {
             Column(Modifier.fillMaxSize().safeDrawingPadding()) {
-                Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                     IconButton(onClick = onClose) { Icon(painterResource(R.drawable.ic_back), "Back") }
-                    Text(title, style = MaterialTheme.typography.headlineSmall, modifier = Modifier.weight(1f).semantics { heading() })
+                    Text(title, style = Typography().titleLarge, modifier = Modifier.weight(1f).semantics { heading() })
                 }
                 val scroll = rememberScrollState()
                 Box(Modifier.weight(1f)) {

@@ -27,7 +27,11 @@ class ReadingState(private val preferences: SharedPreferences) {
     }
     fun anchor(id: String) = ReadingAnchor.parse(preferences.getString("anchor_$id", null))
     fun resumeAnchor(id: String) = ReadingAnchor.parse(preferences.getString("resumeAnchor_$id", null)) ?: anchor(id)
-    fun saveResumeAnchor(id: String, anchor: ReadingAnchor) { preferences.edit().putString("resumeAnchor_$id", anchor.json()).apply() }
+    fun saveResumeAnchor(id: String, anchor: ReadingAnchor, progress: Int? = null) {
+        preferences.edit().putString("resumeAnchor_$id", anchor.json()).apply {
+            if (progress != null) putInt("readingProgress_$id", progress)
+        }.apply()
+    }
     fun saveAnchor(id: String, anchor: ReadingAnchor) { preferences.edit().putString("anchor_$id", anchor.json()).apply() }
     // Explicit new values override legacy data, so removing a migrated star stays removed.
     fun isBookmarked(id: String): Boolean = if (preferences.contains("bookmarked_$id")) preferences.getBoolean("bookmarked_$id", false)
@@ -45,6 +49,34 @@ class ReadingState(private val preferences: SharedPreferences) {
         val id = readingReferenceId(reference) ?: reference
         val updated = (listOf(item) + old.filterNot { (readingReferenceId(it.reference) ?: it.reference) == id }).take(30)
         preferences.edit().putString("readingRecent", recentJson(updated)).apply()
+    }
+
+    @Synchronized internal fun rebindLinkedReference(oldId: String, newId: String, reference: String) {
+        val edit = preferences.edit()
+        val state = preferences.all
+        for (prefix in listOf("anchor", "resumeAnchor", "readingProgress", "recent")) {
+            val key = "${prefix}_$newId"
+            if (key in state) continue
+            when (val value = state["${prefix}_$oldId"]) {
+                is String -> edit.putString(key, value)
+                is Int -> edit.putInt(key, value)
+                is Long -> edit.putLong(key, value)
+            }
+        }
+        val oldVersions = "version_${oldId}_"
+        for ((key, value) in state) {
+            if (!key.startsWith(oldVersions) || value !is Int) continue
+            val newKey = "version_${newId}_${key.removePrefix(oldVersions)}"
+            if (newKey !in state) edit.putInt(newKey, value)
+        }
+        if ("bookmarked_$newId" !in state && isBookmarked(oldId)) edit.putBoolean("bookmarked_$newId", true)
+        val recent = recent()
+        if (recent.any { readingReferenceId(it.reference) == oldId }) {
+            val updated = recent.map { if (readingReferenceId(it.reference) == oldId) it.copy(reference = reference) else it }
+                .distinctBy { readingReferenceId(it.reference) ?: it.reference }
+            edit.putString("readingRecent", recentJson(updated))
+        }
+        edit.apply()
     }
 
     @Synchronized internal fun removeImport(id: String) {

@@ -21,9 +21,9 @@ android {
         applicationId = "cz.jan.conversationreader"
         minSdk = 26
         targetSdk = 36
-        versionCode = 62
-        versionName = "0.10.25"
-        buildConfigField("String", "UPDATED_DATE", "\"2026-11-29\"")
+        versionCode = 80
+        versionName = "0.10.43"
+        buildConfigField("String", "UPDATED_DATE", "\"2026-12-20\"")
     }
     buildFeatures { compose = true; buildConfig = true }
     val releaseSigning = if (productionSigning) signingConfigs.create("production") {

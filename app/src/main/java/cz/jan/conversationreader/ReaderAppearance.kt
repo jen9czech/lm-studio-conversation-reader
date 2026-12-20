@@ -85,28 +85,13 @@ internal fun BookmarkButton(bookmarked: Boolean, onToggle: () -> Unit) {
     }) { SavedStar(bookmarked) }
 }
 
-internal fun readerInterfaceTypography(scale: Float): Typography {
-    val base = Typography()
-    fun androidx.compose.ui.text.TextStyle.scaled() = copy(
-        fontSize = fontSize * scale,
-        lineHeight = lineHeight * scale,
-        letterSpacing = letterSpacing * scale
-    )
-    return Typography(
-        displayLarge = base.displayLarge.scaled(),
-        displayMedium = base.displayMedium.scaled(),
-        displaySmall = base.displaySmall.scaled(),
-        headlineLarge = base.headlineLarge.scaled(),
-        headlineMedium = base.headlineMedium.scaled(),
-        headlineSmall = base.headlineSmall.scaled(),
-        titleLarge = base.titleLarge.scaled(),
-        titleMedium = base.titleMedium.scaled(),
-        titleSmall = base.titleSmall.scaled(),
-        bodyLarge = base.bodyLarge.scaled(),
-        bodyMedium = base.bodyMedium.scaled(),
-        bodySmall = base.bodySmall.scaled(),
-        labelLarge = base.labelLarge.scaled(),
-        labelMedium = base.labelMedium.scaled(),
-        labelSmall = base.labelSmall.scaled()
+/** Prompt previews follow the reading size while interface text follows system settings. */
+internal fun readerPreviewTypography(fontSize: Float): androidx.compose.ui.text.TextStyle {
+    val base = Typography().bodySmall
+    val scale = fontSize / 17f
+    return base.copy(
+        fontSize = base.fontSize * scale,
+        lineHeight = base.lineHeight * scale,
+        letterSpacing = base.letterSpacing * scale
     )
 }

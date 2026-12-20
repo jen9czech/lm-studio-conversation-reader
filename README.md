@@ -35,7 +35,7 @@ Compatible with **LM Studio 0.4.28 (Build 2)** conversation JSON files.
 - **Read comfortably.** Enjoy Markdown headings, tables, code blocks and selectable text. Thinking sections start collapsed and use Markdown when expanded. Choose the app’s system font, Times-like Liberation Serif or Courier Prime, adjust the text size, and switch between light, dark and system themes.
 - **Find that answer again.** Library search filters the folder names, model names, or conversation titles shown at the current level. In All files, turn on **Include conversation text** to search replies and prompts offline with highlighted snippets. Search inside a conversation with a result counter and previous/next controls.
 - **Pick up where you left off.** Continue reading and Recent bring you back to your archive. A single star saves a conversation to Bookmarked. Remembered text positions help you pick up where you left off.
-- **Move through long conversations.** Collapse prompt-and-reply groups, jump through prompts and headings in Contents, or drag the scroll slider. Reading progress and navigation stay together at the bottom.
+- **Move through long conversations.** Collapse prompt-and-reply groups, jump through prompts and headings in Contents, or drag the scroll slider. When a prompt is open, the bottom bar shows prompt navigation and a reading progress slider that seeks through the conversation.
 - **Keep the useful details.** Inspect model names, word counts, saved token totals and generation statistics when available. Read alternate saved message versions, copy text or code, and open a source file in an external reader. Hugging Face links open a repository when its identifier is saved, or search by the saved model name.
 
 All of this works on your phone, without running a model. Your next great reading session might already be sitting in your conversations folder.
@@ -46,7 +46,7 @@ All of this works on your phone, without running a model. Your next great readin
 2. Copy your LM Studio conversation files from your PC to a dedicated phone folder, then link that folder in Settings. You can also import individual files.
 3. Open a conversation and read. Star the ones you want to revisit.
 
-After copying more files, restart the app to update the library. The app also checks the linked folder after changing folders. Cached metadata speeds up later scans; indexing shows progress and per-file errors.
+Pull down from the top of Folders, All files, or Models to refresh the linked folder. The Library also checks when you return to the app or choose a folder. It skips Syncthing’s `.stversions` archive. Cached metadata speeds up scans, and indexing shows progress and per-file errors.
 
 Install updates over the existing app to retain your library and preferences. Optimized release builds remove unused code and resources. They retain the existing testing signing certificate so current installations can update in place; a production signing-key migration has not been made.
 

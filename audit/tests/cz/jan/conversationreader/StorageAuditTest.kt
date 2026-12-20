@@ -6,6 +6,7 @@ import android.database.Cursor
 import android.database.MatrixCursor
 import android.net.Uri
 import android.os.ParcelFileDescriptor
+import android.provider.DocumentsContract
 import androidx.test.core.app.ApplicationProvider
 import kotlinx.coroutines.runBlocking
 import org.junit.*
@@ -50,6 +51,28 @@ class StorageAuditTest {
         assertEquals(2, provider.opens)
         assertEquals("A changed conversation title", updated.single().title)
     }
+    @Test fun scanSkipsTheVersionArchiveAndOnlyDeduplicatesTheSameDocument() = runBlocking {
+        val store = LibraryStore(context)
+        val archive = ".stversions"
+        val archivedId = "root/$archive/old.conversation.json"
+        val firstDocument = "root/first.conversation.json" to "first.conversation.json"
+        val secondDocument = "root/second.conversation.json" to "second.conversation.json"
+        provider.children = mapOf(
+            "root" to listOf(firstDocument, firstDocument, secondDocument, "root/$archive" to archive),
+            "root/$archive" to listOf(archivedId to "old.conversation.json")
+        )
+        val tree = Uri.parse("content://audit.documents/tree/root")
+        val archivedKey = store.linkedId(DocumentsContract.buildDocumentUriUsingTree(tree, archivedId))
+        store.searchIndex.put(archivedKey, ConversationParser.parse(provider.raw))
+
+        val files = store.scanFolder()
+
+        assertEquals(listOf(firstDocument.second, secondDocument.second), files.map { it.path })
+        assertEquals(listOf("Cached title", "Cached title"), files.map { it.title })
+        assertEquals(2, provider.opens)
+        assertFalse(store.searchIndex.contains(archivedKey))
+        assertEquals(files, store.cachedFolder())
+    }
     @Test fun failedFolderRefreshRetainsLastCompleteIndex() = runBlocking {
         val store = LibraryStore(context)
         store.scanFolder()
@@ -59,6 +82,90 @@ class StorageAuditTest {
         assertTrue(runCatching { store.scanFolder() }.isFailure)
         assertArrayEquals(before, index.readBytes())
         assertEquals("Cached title", store.cachedFolder().single().title)
+    }
+
+    @Test fun recentAndSavedStateSurvivesAChangeOfTreeForTheSameDocument() = runBlocking {
+        val store = LibraryStore(context)
+        val original = store.openLinked(store.scanFolder().single())
+        val reference = store.reference(original)
+        store.reading.record(original, reference, "Hello world")
+        store.reading.setBookmarked(original.id, true)
+        val anchor = ReadingAnchor(0, character = 4)
+        store.reading.saveResumeAnchor(original.id, anchor)
+        store.preferences.edit().putInt("readingProgress_${original.id}", 42)
+            .putInt("version_${original.id}_0", 1).putString("linkedFolder", "content://audit.documents/tree/replacement").commit()
+        provider.deniedTrees = setOf("root")
+
+        val reopened = store.openReference(reference)
+
+        assertNotEquals(original.id, reopened.id)
+        assertEquals("replacement", android.provider.DocumentsContract.getTreeDocumentId(reopened.sourceUri!!))
+        assertEquals(original.conversation, reopened.conversation)
+        assertEquals(anchor, store.reading.resumeAnchor(reopened.id))
+        assertEquals(42, store.readingProgress(reopened.id))
+        assertEquals(1, store.preferences.getInt("version_${reopened.id}_0", -1))
+        assertTrue(store.reading.isBookmarked(reopened.id))
+        val recent = store.reading.recent().single()
+        assertEquals(store.reference(reopened), recent.reference)
+        assertEquals("Hello world", recent.excerpt)
+    }
+
+    @Test fun unavailableConversationKeepsItsHistoryAndBookmark() = runBlocking {
+        val store = LibraryStore(context)
+        val original = store.openLinked(store.scanFolder().single())
+        val reference = store.reference(original)
+        store.reading.record(original, reference)
+        store.reading.setBookmarked(original.id, true)
+        store.preferences.edit().putString("linkedFolder", "content://audit.documents/tree/replacement").commit()
+        provider.deniedTrees = setOf("root", "replacement")
+
+        assertTrue(runCatching { store.openReference(reference) }.exceptionOrNull() is LinkedConversationUnavailable)
+        assertEquals(reference, store.reading.recent().single().reference)
+        assertTrue(store.reading.isBookmarked(original.id))
+    }
+
+    @Test fun movedExternalStorageFileKeepsItsReadingState() {
+        val (store, original, newUri) = movedExternalStorageConversation()
+        val reopened = store.openReference(store.reference(original))
+
+        assertEquals(newUri, reopened.sourceUri)
+        assertEquals(original.conversation, reopened.conversation)
+        assertTrue(store.reading.isBookmarked(reopened.id))
+        assertEquals(ReadingAnchor(0, character = 4), store.reading.resumeAnchor(reopened.id))
+        assertEquals("Hello world", store.reading.recent().single().excerpt)
+        assertEquals(reopened.id, store.referenceId(store.reading.recent().single().reference))
+    }
+
+    @Test fun differentConversationAtTheNewPathDoesNotReplaceTheSavedEntry() {
+        val (store, original) = movedExternalStorageConversation()
+        provider.raw = provider.raw.replace("Cached title", "Another conversation")
+
+        assertThrows(LinkedConversationUnavailable::class.java) { store.openReference(store.reference(original)) }
+        assertEquals(store.reference(original), store.reading.recent().single().reference)
+        assertTrue(store.reading.isBookmarked(original.id))
+    }
+
+    private fun movedExternalStorageConversation(): Triple<LibraryStore, LibraryEntry, Uri> {
+        val externalAuthority = "com.android.externalstorage.documents"
+        provider = AuditDocumentsProvider()
+        provider.attachInfo(context, ProviderInfo().apply { authority = externalAuthority })
+        ShadowContentResolver.registerProviderInternal(externalAuthority, provider)
+        val store = LibraryStore(context)
+        val oldRoot = "primary:SyncFolder/conversations"
+        val newRoot = "primary:SyncFolder/LMStudio"
+        val path = "Skyfall/sample.conversation.json"
+        val oldTree = DocumentsContract.buildTreeDocumentUri(externalAuthority, oldRoot)
+        val oldUri = DocumentsContract.buildDocumentUriUsingTree(oldTree, "$oldRoot/$path")
+        val newTree = DocumentsContract.buildTreeDocumentUri(externalAuthority, newRoot)
+        val newUri = DocumentsContract.buildDocumentUriUsingTree(newTree, "$newRoot/$path")
+        val original = store.openLinked(LibraryStore.FolderFile(path, oldUri, 100L))
+        store.reading.record(original, store.reference(original), "Hello world")
+        store.reading.setBookmarked(original.id, true)
+        store.reading.saveResumeAnchor(original.id, ReadingAnchor(0, character = 4))
+        store.preferences.edit().putString("linkedFolder", newTree.toString()).commit()
+        provider.deniedTrees = setOf(oldRoot)
+        provider.missingExternalDocument = "$oldRoot/$path"
+        return Triple(store, original, newUri)
     }
     @Test fun corruptFileKeepsFilenameAndDoesNotCrashWholeScan() = runBlocking {
         provider.raw = "not json"
@@ -136,20 +243,45 @@ class StorageAuditTest {
 
 class AuditDocumentsProvider : ContentProvider() {
     var opens = 0
+    @Volatile var queries = 0
+        private set
     var failQuery = false
+    @Volatile var children: Map<String, List<Pair<String, String>>>? = null
+    var contents = emptyMap<String, String>()
+    var deniedTrees = emptySet<String>()
+    var missingExternalDocument: String? = null
     var modified = 100L
     var raw = """{"name":"Cached title","messages":[{"versions":[{"role":"user","content":[{"type":"text","text":"Hello world"}]}]}]}"""
     override fun onCreate() = true
     override fun query(uri: Uri, projection: Array<out String>?, selection: String?, args: Array<out String>?, order: String?): Cursor {
+        queries++
         if (failQuery) throw java.io.IOException("Synthetic unavailable folder")
         val columns = projection ?: arrayOf("document_id", "_display_name", "mime_type", "last_modified", "_size")
-        return MatrixCursor(columns).apply { addRow(columns.map { when (it) {
-            "document_id" -> "root/sample"; "_display_name" -> "sample.conversation.json"; "mime_type" -> "application/json"; "last_modified" -> modified; "_size" -> raw.toByteArray().size.toLong(); else -> null
-        } }) }
+        val listings = children
+        val documents = if (listings == null) listOf("root/sample" to "sample.conversation.json")
+            else listings[DocumentsContract.getDocumentId(uri)].orEmpty()
+        return MatrixCursor(columns).apply {
+            documents.forEach { (id, name) ->
+                addRow(columns.map { column -> when (column) {
+                    "document_id" -> id
+                    "_display_name" -> name
+                    "mime_type" -> if (listings?.containsKey(id) == true) DocumentsContract.Document.MIME_TYPE_DIR else "application/json"
+                    "last_modified" -> modified
+                    "_size" -> (contents[id] ?: raw).toByteArray().size.toLong()
+                    else -> null
+                } })
+            }
+        }
     }
     override fun openFile(uri: Uri, mode: String): ParcelFileDescriptor {
+        if (android.provider.DocumentsContract.isTreeUri(uri) &&
+            android.provider.DocumentsContract.getTreeDocumentId(uri) in deniedTrees) throw SecurityException("Synthetic unavailable tree")
+        if (missingExternalDocument != null && DocumentsContract.getDocumentId(uri) == missingExternalDocument) {
+            throw IllegalArgumentException("Failed to determine tree membership: java.io.FileNotFoundException")
+        }
         opens++
-        val file = File(context!!.cacheDir, "audit-provider.json").apply { writeText(raw) }
+        val document = contents[DocumentsContract.getDocumentId(uri)] ?: raw
+        val file = File.createTempFile("audit-provider-", ".json", context!!.cacheDir).apply { writeText(document) }
         return ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
     }
     override fun getType(uri: Uri) = "application/json"

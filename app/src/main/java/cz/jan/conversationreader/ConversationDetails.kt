@@ -29,16 +29,15 @@ internal fun ConversationInfoDialog(entry: LibraryEntry, versions: Map<Int, Int>
             InfoRow("Words", numberFormat.format(words))
             val tokenCount = conversation.savedTokenCount ?: conversation.selectedGeneratedTokens(versions)
             InfoRow("Tokens", tokenCount?.let { numberFormat.format(it) } ?: "Not recorded")
-            if (tokenCount != null) Text(if (conversation.savedTokenCount != null) "Token count saved by LM Studio" else "Generated tokens in selected replies", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
         }
         DetailSection("File", compact = true) {
             val uriForText = entry.textUri ?: entry.sourceUri
-            Text(entry.fileName.ifBlank { "Filename unavailable" }, modifier = Modifier.padding(vertical = 4.dp).then(if (uriForText != null) Modifier.clickable {
+            Text(entry.fileName.ifBlank { "Filename unavailable" }, modifier = Modifier.then(if (uriForText != null) Modifier.clickable {
                 browserError = try {
                     context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW).setDataAndType(uriForText, "text/plain").addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION))
                     null
                 } catch (_: Exception) { "No text reader could open this file. Install a text editor or choose another reader." }
-            } else Modifier), color = if (uriForText != null) readerLinkColor() else MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.bodyLarge.copy(textDecoration = if (uriForText != null) androidx.compose.ui.text.style.TextDecoration.Underline else null))
+            } else Modifier), color = if (uriForText != null) readerLinkColor() else MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.labelMedium.copy(textDecoration = if (uriForText != null) androidx.compose.ui.text.style.TextDecoration.Underline else null))
 
             InfoRow("Size", entry.fileSize?.let { android.text.format.Formatter.formatShortFileSize(context, it) } ?: "Not available")
 
@@ -60,7 +59,7 @@ internal fun ConversationInfoDialog(entry: LibraryEntry, versions: Map<Int, Int>
                             null
                         } catch (_: Exception) { "No compatible file browser is available. Open your Files app and locate ${entry.fileName}." }
                     }
-                }, modifier = Modifier.fillMaxWidth().padding(top = 4.dp)) { Text("Show in file browser") }
+                }, modifier = Modifier.fillMaxWidth()) { Text("Show in file browser", style = MaterialTheme.typography.labelMedium) }
             }
             browserError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         }
@@ -91,7 +90,7 @@ internal fun Stats(stats: GenerationStats, trailingAction: (@Composable RowScope
                     shape = androidx.compose.foundation.shape.RoundedCornerShape(8.dp),
                     contentPadding = PaddingValues(0.dp)
                 ) {
-                    Text(if (expanded) "Hide generation info ↑" else "Generation info ↓", style = MaterialTheme.typography.labelSmall)
+                    ExpansionLabel(if (expanded) "Hide generation info" else "Generation info", expanded, MaterialTheme.typography.labelSmall)
                 }
             }
             trailingAction?.invoke(this)
